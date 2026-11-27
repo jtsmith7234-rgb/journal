@@ -147,3 +147,11 @@ mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: in
 input[type=datetime-local], input[type=date] { min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none; text-align: left; }
 .tab-ic svg { display: block; }
 .ov-head h2 .sub-title { display: block; font-size: .8rem; font-weight: 500; color: var(--muted); white-space: nowrap; }
+
+.factors-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 2px solid var(--accent-text); background: var(--accent-soft); }
+.factors-card.done { border-color: var(--border); background: var(--card); }
+.fc-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; } .fc-text strong { font-size: 1.05rem; }
+.factors-card .btn { flex: none; }
+input[type=datetime-local] { padding-left: 10px; padding-right: 6px; font-size: max(16px, .95rem); }
+#f-when { min-width: 205px; }
+.entry-form .btn[aria-haspopup] { padding: 0 12px; }

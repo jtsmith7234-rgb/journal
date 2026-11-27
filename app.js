@@ -1,6 +1,6 @@
 // app.js — boot, tab routing, shortcuts, lock, service-worker update flow.
 import * as db from './db.js';
-import { h, clear, $, uid, toast, confirmBox, VERSION } from './util.js';
+import { h, clear, $, uid, dateKey, toast, confirmBox, VERSION } from './util.js';
 import { syncFromDb, watchSystem } from './theme.js';
 import { entryForm } from './entry.js';
 import { openCheckin, openFactors, migrateFactors } from './anxiety.js';
@@ -40,14 +40,29 @@ function drawTabs() {
   TABS.forEach(([k, label, icon]) => tabbar.append(h('a', { href: '#/' + k, class: 'tab', 'aria-current': current === k ? 'page' : null }, h('span', { class: 'tab-ic', 'aria-hidden': 'true', html: icon }), h('span', {}, label))));
 }
 
+/** Prominent "Today's factors" card shown between the date and the narrative. */
+async function factorsCard() {
+  const card = h('div', { class: 'card factors-card' });
+  const draw = async () => {
+    const f = await db.get('factors', dateKey());
+    const logged = !!f && Object.entries(f).some(([k, v]) => !['dateKey', 'updatedAt', 'demo', 'custom'].includes(k) && v != null);
+    clear(card);
+    card.classList.toggle('done', logged);
+    card.append(h('div', { class: 'fc-text' }, h('strong', {}, 'Today’s factors'),
+        h('span', { class: 'muted small' }, logged ? '✓ Logged today. Tap to review or edit.' : 'Sleep, caffeine, stress, meals… takes 20 seconds.')),
+      h('button', { type: 'button', class: 'btn ' + (logged ? '' : 'primary'), onclick: () => openFactors(dateKey(), draw) }, logged ? 'Edit' : 'Select factors'));
+  };
+  await draw();
+  return card;
+}
+
 async function renderNew() {
   clear(view);
   const anx = db.anxietyOn();
   view.append(h('div', { class: 'row between center-y' }, h('h1', { class: 'view-title' }, 'New entry'),
     anx ? h('button', { class: 'btn anx-btn', onclick: () => openCheckin() }, '💗 Anxiety check-in') : null));
   const banner = await backupBanner(); if (banner) view.append(banner);
-  if (anx) view.append(h('div', { class: 'row gap wrap sub-actions' }, h('button', { class: 'btn small', onclick: () => openFactors() }, 'Today’s factors')));
-  view.append(await entryForm({ isDraft: true, autofocus: true, onSaved: () => {} }));
+  view.append(await entryForm({ isDraft: true, autofocus: true, onSaved: () => {}, slot: anx ? await factorsCard() : null }));
 }
 
 const routes = { new: renderNew, timeline: () => renderTimeline(view), search: () => renderSearch(view), insights: () => renderInsights(view), settings: () => renderSettings(view, ctx) };

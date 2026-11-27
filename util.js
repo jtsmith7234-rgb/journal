@@ -1,5 +1,5 @@
 // util.js — small helpers shared by all modules: DOM builder, dates, overlays, toasts.
-export const VERSION = '1.1.1';
+export const VERSION = '1.2.0';
 
 /** Tiny hyperscript helper: h('div',{class:'x',onclick:fn},child,...) */
 export function h(tag, props, ...kids) {

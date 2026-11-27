@@ -41,7 +41,7 @@ export async function allTags() {
  * entryForm({entry, isDraft, onSaved}) -> element
  * isDraft: autosave to the draft store and restore on open.
  */
-export async function entryForm({ entry, isDraft, onSaved, autofocus }) {
+export async function entryForm({ entry, isDraft, onSaved, autofocus, slot }) {
   const known = await allTags();
   const templates = (await db.all('templates')).sort((a, b) => (a.order || 0) - (b.order || 0));
   let st = entry ? { text: entry.text, title: entry.title, mood: entry.mood, tags: [...entry.tags], when: toLocalInput(entry.createdAt), photos: entry.photos.map(id => ({ id, saved: true })) }
@@ -57,8 +57,8 @@ export async function entryForm({ entry, isDraft, onSaved, autofocus }) {
   // keep "now" fresh until the user picks a time
   const tick = setInterval(() => { if (!whenInput.isConnected) return clearInterval(tick); if (!touchedWhen && document.activeElement !== whenInput) whenInput.value = nowStr(); }, 20000);
 
-  const text = h('textarea', { id: 'f-text', rows: 9, placeholder: 'What’s on your mind?', 'aria-label': 'Entry text', value: st.text });
-  const title = h('input', { id: 'f-title', type: 'text', placeholder: 'Optional — defaults to first line', value: st.title });
+  const text = h('textarea', { id: 'f-text', rows: 9, placeholder: 'Start writing…', 'aria-label': 'Entry text', value: st.text });
+  const title = h('input', { id: 'f-title', type: 'text', placeholder: 'Give it a title (optional)', value: st.title });
   let mood = st.mood;
   const moodBtns = MOODS.map(m => h('button', { type: 'button', class: 'mood-btn', role: 'radio', 'aria-checked': String(m.v === mood), 'aria-label': m.label,
     onclick: () => { mood = m.v; sync(); persist(); } }, moodEl(m.v)));
@@ -148,16 +148,18 @@ export async function entryForm({ entry, isDraft, onSaved, autofocus }) {
     onSaved && onSaved(rec);
   }
 
+  // Order: title, date/time (+templates), optional slot (e.g. Today's factors), narrative, mood, tags, photos, save.
   const form = h('form', { class: 'entry-form', onsubmit: ev => { ev.preventDefault(); save(); } },
+    h('div', { class: 'field' }, h('label', { for: 'f-title' }, 'Title'), title),
     h('div', { class: 'row between wrap' }, h('div', { class: 'field grow' }, h('label', { for: 'f-when' }, 'Date & time'), whenInput), tmplBtn),
-    h('div', { class: 'field' }, h('label', { for: 'f-text', class: 'sr' }, 'Entry text'), text),
+    slot || null,
+    h('div', { class: 'field' }, h('label', { for: 'f-text' }, 'What’s going on?'), text),
     h('div', { class: 'field' }, h('span', { class: 'lbl', id: 'mood-lbl' }, 'Mood'), moodRow),
-    h('div', { class: 'field' }, h('label', { for: 'f-title' }, 'Title (optional)'), title),
     h('div', { class: 'field' }, h('label', { for: 'f-tags' }, 'Tags'), tagBox, tagIn, sugg),
     h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Photos'), photoRow,
       h('label', { class: 'btn', for: 'f-photo' }, '📷 Add photos'), fileIn),
     h('button', { class: 'btn primary block big', type: 'submit' }, entry ? 'Save changes' : 'Save entry'));
-  if (autofocus) setTimeout(() => text.focus(), 50);
+  if (autofocus) setTimeout(() => title.focus(), 50);
   return form;
 }
 
