@@ -2,7 +2,7 @@
 // Results are "patterns to explore, not proven causes".
 import { h, dateKey, fromKey, addDays, fmtDay, fmtTime, avg, round1, clear, toast, saveFile, openOverlay, moodEl, fmtLong } from './util.js';
 import * as db from './db.js';
-import { openFactors, openCheckin } from './anxiety.js';
+import { openFactors, openCheckin, MEALS, mealsOf } from './anxiety.js';
 import { openEntryDetail, titleOf } from './entry.js';
 
 const MIN_DAYS = 14;
@@ -17,14 +17,9 @@ export function factorDefs() {
     { key: 'caffeineAfter2pm', label: 'caffeine after 2pm', kind: 'bool', get: f => bool(f.caffeineAfter2pm) },
     { key: 'alcohol', label: 'alcohol', unit: 'drinks', kind: 'num', get: f => num(f.alcohol) },
     { key: 'exercise', label: 'any exercise', kind: 'bool', get: f => f.exercise == null ? undefined : bool(f.exercise !== 'none') },
-    { key: 'workStress', label: 'work/family stress', unit: '/3', kind: 'num', get: f => num(f.workStress) },
-    { key: 'launchStress', label: 'app-launch/work-project stress', unit: '/3', kind: 'num', get: f => num(f.launchStress) },
-    { key: 'screenTime', label: 'screen/news time', unit: 'hrs', kind: 'num', get: f => num(f.screenTime) },
-    { key: 'lateNightScreens', label: 'late-night gaming/streaming', kind: 'bool', get: f => bool(f.lateNightScreens) },
-    { key: 'aquariumTime', label: 'aquarium/hobby time', unit: 'min', kind: 'num', get: f => num(f.aquariumTime) },
-    { key: 'skippedMeals', label: 'skipped meals', unit: '', kind: 'num', get: f => num(f.skippedMeals) },
-    { key: 'socialPlans', label: 'social plans', kind: 'bool', get: f => f.social == null ? undefined : bool(f.social === 'plans' || f.social === 'both') },
-    { key: 'socialConflict', label: 'social conflict', kind: 'bool', get: f => f.social == null ? undefined : bool(f.social === 'conflict' || f.social === 'both') }
+    { key: 'workStress', label: 'work stress', unit: '/3', kind: 'num', get: f => num(f.workStress) },
+    { key: 'homeStress', label: 'stress at home/family', unit: '/3', kind: 'num', get: f => num(f.homeStress) },
+    ...MEALS.map(m => ({ key: 'skipped-' + m, label: 'skipped ' + m, alt: 'ate ' + m, kind: 'bool', get: f => { const v = mealsOf(f); return v == null ? undefined : bool(v.includes(m)); } }))
   ];
   db.setting('customFactors', []).forEach(c => d.push({ key: 'c:' + c.id, label: c.name, unit: c.type === 'yesno' ? '' : '', kind: c.type === 'yesno' ? 'bool' : 'num',
     get: f => { const v = (f.custom || {})[c.id]; return c.type === 'yesno' ? bool(v) : num(v); } }));
@@ -83,7 +78,7 @@ export function lag(m) {
       const nxt = m.days.get(dateKey(addDays(fromKey(d.key), 1))); if (nxt && nxt.tracked) pairs.push([v, nxt.peak]); });
     if (pairs.length < 6) continue;
     let hi, lo, desc;
-    if (def.kind === 'bool') { hi = pairs.filter(p => p[0] === 1); lo = pairs.filter(p => p[0] === 0); desc = ['after days with ' + def.label, 'after days without']; }
+    if (def.kind === 'bool') { hi = pairs.filter(p => p[0] === 1); lo = pairs.filter(p => p[0] === 0); desc = def.alt ? ['after days you ' + def.label, 'after days you ' + def.alt.replace(/^ate/, 'ate')] : ['after days with ' + def.label, 'after days without']; }
     else { const s = pairs.map(p => p[0]).sort((a, b) => a - b), med = s[Math.floor(s.length / 2)]; hi = pairs.filter(p => p[0] > med); lo = pairs.filter(p => p[0] <= med);
       desc = [`after days with more ${def.label} (above ${round1(med)}${def.unit ? ' ' + def.unit : ''})`, 'after days with less']; }
     if (hi.length < 3 || lo.length < 3) continue;
@@ -138,7 +133,8 @@ export async function renderAnxiety(container) {
     const c = compare(m);
     const fmtNum = (def, v) => def.kind === 'bool' ? pct(v) : round1(v) + (def.unit ? ' ' + def.unit : '');
     c.factors.slice(0, 8).forEach(f => {
-      const s = f.def.kind === 'bool' ? `${f.def.label[0].toUpperCase() + f.def.label.slice(1)} on ${pct(f.a)} of anxiety days vs ${pct(f.c)} of calm days.`
+      const s = f.def.alt ? `On anxiety days you ${f.def.label} ${pct(f.a)} of the time (${f.def.alt} ${pct(1 - f.a)}) vs ${pct(f.c)} on calm days (${f.def.alt} ${pct(1 - f.c)}).`
+        : f.def.kind === 'bool' ? `${f.def.label[0].toUpperCase() + f.def.label.slice(1)} on ${pct(f.a)} of anxiety days vs ${pct(f.c)} of calm days.`
         : `Anxiety days averaged ${fmtNum(f.def, f.a)} of ${f.def.label} vs ${fmtNum(f.def, f.c)} on calm days.`;
       sec.append(barPair(f.def.label, s, f.a, f.c, Math.max(f.a, f.c, 0.01), v => fmtNum(f.def, v)));
     });
@@ -243,7 +239,7 @@ export async function doctorMarkdown(from, to) {
   const model = buildModel({ entries: [], checkins: cs, factors: fs }, thr);
   if (model.anxious.length && model.calm.length) {
     L.push('', '## Factors that differed on higher-anxiety days');
-    compare(model).factors.slice(0, 5).forEach(f => L.push(f.def.kind === 'bool' ? `- ${f.def.label}: ${pct(f.a)} of higher-anxiety days vs ${pct(f.c)} of calmer days` : `- ${f.def.label}: avg ${round1(f.a)}${f.def.unit ? ' ' + f.def.unit : ''} vs ${round1(f.c)}${f.def.unit ? ' ' + f.def.unit : ''}`));
+    compare(model).factors.slice(0, 5).forEach(f => L.push(f.def.alt ? `- ${f.def.label}: ${pct(f.a)} of higher-anxiety days vs ${pct(f.c)} of calmer days (vs ${f.def.alt} ${pct(1 - f.a)} / ${pct(1 - f.c)})` : f.def.kind === 'bool' ? `- ${f.def.label}: ${pct(f.a)} of higher-anxiety days vs ${pct(f.c)} of calmer days` : `- ${f.def.label}: avg ${round1(f.a)}${f.def.unit ? ' ' + f.def.unit : ''} vs ${round1(f.c)}${f.def.unit ? ' ' + f.def.unit : ''}`));
   }
   const cp = coping(cs).filter(r => r.drop > 0);
   L.push('', '## Coping that helped'); if (cp.length) cp.slice(0, 5).forEach(r => L.push(`- ${r.action}: average drop of ${round1(r.drop)} points (n=${r.n})`)); else L.push('- Not enough “rating after” data.');

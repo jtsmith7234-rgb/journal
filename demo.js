@@ -19,8 +19,7 @@ export async function loadDemo() {
     const f = { dateKey: key, demo: true, updatedAt: day.toISOString(), custom: {},
       sleepHrs: +(anxious ? 5 + r() * 1.6 : 6.6 + r() * 1.6).toFixed(1), caffeineCups: anxious ? 3 + Math.floor(r() * 3) : Math.floor(r() * 3), caffeineAfter2pm: anxious ? r() < 0.7 : r() < 0.15,
       alcohol: r() < 0.15 ? 1 : 0, exercise: anxious ? pick(r, ['none', 'none', 'walk']) : pick(r, ['tennis', 'cycling', 'walk', 'run', 'none']), workStress: anxious ? 2 + Math.floor(r() * 2) : Math.floor(r() * 2),
-      launchStress: anxious ? 2 + Math.floor(r() * 2) : Math.floor(r() * 2), screenTime: +(anxious ? 4 + r() * 3 : 1.5 + r() * 2).toFixed(1), lateNightScreens: anxious ? r() < 0.75 : r() < 0.2,
-      aquariumTime: anxious ? Math.floor(r() * 20) : 20 + Math.floor(r() * 50), skippedMeals: anxious ? Math.floor(r() * 2.5) : r() < 0.1 ? 1 : 0, social: anxious && r() < 0.3 ? 'conflict' : pick(r, ['none', 'none', 'plans']) };
+      homeStress: anxious ? Math.floor(r() * 3.5) : Math.floor(r() * 2), skippedMeals: (() => { const x = r(); if (anxious ? x < 0.45 : x < 0.1) return [pick(r, ['breakfast', 'lunch', 'dinner'])].concat(anxious && r() < 0.4 ? ['lunch'] : []).filter((v, i, a) => a.indexOf(v) === i); return 'none'; })() };
     factors.push(f);
     if (r() < 0.8) { const t = new Date(day); t.setHours(8 + Math.floor(r() * 12), Math.floor(r() * 60));
       entries.push({ id: uid(), demo: true, createdAt: t.toISOString(), dateKey: key, title: '', text: pick(r, anxious ? ANX_T : CALM_T), mood: anxious ? 1 + Math.floor(r() * 3) : 3 + Math.floor(r() * 3),

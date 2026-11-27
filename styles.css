@@ -146,3 +146,4 @@ mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: in
 
 input[type=datetime-local], input[type=date] { min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none; text-align: left; }
 .tab-ic svg { display: block; }
+.ov-head h2 .sub-title { display: block; font-size: .8rem; font-weight: 500; color: var(--muted); white-space: nowrap; }

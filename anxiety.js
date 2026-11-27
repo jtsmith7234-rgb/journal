@@ -63,23 +63,59 @@ export function openCheckin({ existing, dKey, onSaved } = {}) {
 }
 
 /* ---------------- Daily factors ---------------- */
+export const MEALS = ['breakfast', 'lunch', 'dinner'];
+const REMOVED = ['launchStress', 'screenTime', 'lateNightScreens', 'aquariumTime', 'social'];
+
+/** Skipped meals -> null (not logged) | [] (explicit "none") | ['breakfast', ...] */
+export function mealsOf(f) {
+  const v = f && f.skippedMeals;
+  if (v === 'none') return [];
+  return Array.isArray(v) ? v : null;
+}
+/** Bring any factor record (old local data or an old backup) to the current shape. Idempotent. */
+export function migrateFactor(f) {
+  const o = { ...f };
+  REMOVED.forEach(k => delete o[k]);
+  if (!('homeStress' in o)) o.homeStress = null;
+  if (typeof o.skippedMeals === 'number') o.skippedMeals = o.skippedMeals === 0 ? 'none' : null;
+  else if (o.skippedMeals === undefined) o.skippedMeals = null;
+  return o;
+}
+export async function migrateFactors() {
+  if (db.setting('factorsV2')) return;
+  await db.putMany('factors', (await db.all('factors')).map(migrateFactor));
+  await db.setSetting('factorsV2', true);
+}
+
+/** Pill group where "None" and the meals are mutually exclusive. get() -> null | 'none' | [meals] */
+function mealChips(value) {
+  let none = value === 'none', sel = new Set(Array.isArray(value) ? value : []);
+  const wrap = h('div', { class: 'chips', role: 'group', 'aria-label': 'Skipped meals' });
+  const draw = () => {
+    clear(wrap);
+    wrap.append(h('button', { type: 'button', class: 'chip' + (none ? ' on' : ''), 'aria-pressed': String(none), onclick: () => { none = !none; sel = new Set(); draw(); } }, 'None'));
+    MEALS.forEach(m => wrap.append(h('button', { type: 'button', class: 'chip' + (sel.has(m) ? ' on' : ''), 'aria-pressed': String(sel.has(m)),
+      onclick: () => { none = false; sel.has(m) ? sel.delete(m) : sel.add(m); draw(); } }, m[0].toUpperCase() + m.slice(1))));
+  };
+  draw();
+  return { el: wrap, get: () => none ? 'none' : sel.size ? MEALS.filter(m => sel.has(m)) : null };
+}
+
 export async function openFactors(dKey = dateKey(), onSaved) {
-  const existing = (await db.get('factors', dKey)) || { dateKey: dKey, custom: {} };
+  const existing = migrateFactor((await db.get('factors', dKey)) || { dateKey: dKey, custom: {} });
   const customDefs = db.setting('customFactors', []);
-  openOverlay('Daily factors · ' + dKey, (body, api) => {
+  openOverlay([ 'Daily factors', dKey ], (body, api) => {
     const f = existing;
+    // Sleep, caffeine, alcohol, exercise (unchanged). Nothing is pre-selected: blank = not logged.
     const sleep = numIn('d-sleep', f.sleepHrs, { step: '0.25', min: 0, max: 24 });
     const cups = numIn('d-cups', f.caffeineCups, { min: 0 });
-    const after2 = chips([{ v: true, l: 'Yes, after 2pm' }], f.caffeineAfter2pm ? [true] : [], { label: 'Caffeine after 2pm' });
+    const after2 = chips([{ v: true, l: 'Yes' }, { v: false, l: 'No' }], f.caffeineAfter2pm == null ? [] : [f.caffeineAfter2pm], { multi: false, label: 'Any caffeine after 2pm' });
     const alc = numIn('d-alc', f.alcohol, { min: 0 });
     const ex = chips(['tennis', 'cycling', 'walk', 'run', 'none'], f.exercise, { multi: false, label: 'Exercise' });
-    const work = scale(3, f.workStress ?? null, 'Work / family stress');
-    const launch = scale(3, f.launchStress ?? null, 'App launch / work project stress');
-    const screen = numIn('d-screen', f.screenTime, { step: '0.5', min: 0 });
-    const late = chips([{ v: true, l: 'Yes' }, { v: false, l: 'No' }], f.lateNightScreens == null ? [] : [f.lateNightScreens], { multi: false, label: 'Late-night gaming or streaming' });
-    const aq = numIn('d-aq', f.aquariumTime, { min: 0 });
-    const skip = numIn('d-skip', f.skippedMeals, { min: 0 });
-    const soc = chips([{ v: 'none', l: 'None' }, { v: 'plans', l: 'Social plans' }, { v: 'conflict', l: 'Conflict' }, { v: 'both', l: 'Both' }], f.social, { multi: false, label: 'Social plans or conflict' });
+    // New fields
+    const work = scale(3, f.workStress ?? null, 'Work stress 0 to 3');
+    const home = scale(3, f.homeStress ?? null, 'Stress at home or family 0 to 3');
+    const meals = mealChips(f.skippedMeals);
     const customCtl = customDefs.map(d => {
       const cur = (f.custom || {})[d.id];
       if (d.type === 'yesno') { const c = chips([{ v: true, l: 'Yes' }, { v: false, l: 'No' }], cur == null ? [] : [cur], { multi: false, label: d.name }); return { d, get: () => c.get(), el: h('div', { class: 'field' }, h('span', { class: 'lbl' }, d.name), c.el) }; }
@@ -87,19 +123,18 @@ export async function openFactors(dKey = dateKey(), onSaved) {
     });
     const n = el => el.value === '' ? null : +el.value;
     const save = async () => {
-      const rec = { dateKey: dKey, sleepHrs: n(sleep), caffeineCups: n(cups), caffeineAfter2pm: after2.get().length > 0, alcohol: n(alc), exercise: ex.get() ?? null,
-        workStress: work.get(), launchStress: launch.get(), screenTime: n(screen), lateNightScreens: late.get() ?? null, aquariumTime: n(aq), skippedMeals: n(skip), social: soc.get() ?? null,
+      const rec = { dateKey: dKey, sleepHrs: n(sleep), caffeineCups: n(cups), caffeineAfter2pm: after2.get() ?? null, alcohol: n(alc), exercise: ex.get() ?? null,
+        workStress: work.get(), homeStress: home.get(), skippedMeals: meals.get(),
         custom: Object.fromEntries(customCtl.map(c => [c.d.id, c.get()]).filter(x => x[1] !== undefined)), updatedAt: new Date().toISOString() };
       await db.put('factors', rec); toast('Factors saved ✓'); api.close(); onSaved && onSaved();
     };
-    body.append(h('p', { class: 'muted' }, 'Quick taps, once a day. Leave anything blank to skip it.'),
-      field('Sleep last night (hours)', sleep, 'd-sleep'), field('Caffeine (cups)', cups, 'd-cups'), h('div', { class: 'field' }, after2.el),
+    body.append(h('p', { class: 'muted' }, 'Quick taps, once a day. Anything left blank counts as “not logged”. Tap a selected pill again to clear it.'),
+      field('Sleep last night (hours)', sleep, 'd-sleep'), field('Caffeine (cups)', cups, 'd-cups'),
+      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Any caffeine after 2pm?'), after2.el),
       field('Alcohol (drinks)', alc, 'd-alc'), h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Exercise'), ex.el),
-      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Work / family stress (0–3)'), work.el),
-      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'App-launch / work-project stress (0–3)'), launch.el),
-      field('Screen / news time (hours)', screen, 'd-screen'), h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Late-night gaming or streaming'), late.el),
-      field('Aquarium care / hobby time (minutes)', aq, 'd-aq'), field('Skipped meals', skip, 'd-skip'),
-      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Social plans or conflict'), soc.el),
+      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Work stress (0–3)'), work.el),
+      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Stress at home / family (0–3)'), home.el),
+      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Skipped meals'), meals.el),
       customCtl.map(c => c.el),
       h('div', { class: 'sticky-bar' }, h('button', { class: 'btn primary big block', onclick: save }, 'Save factors')));
   });

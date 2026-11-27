@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { h, clear, $, uid, toast, confirmBox, VERSION } from './util.js';
 import { syncFromDb, watchSystem } from './theme.js';
 import { entryForm } from './entry.js';
-import { openCheckin, openFactors } from './anxiety.js';
+import { openCheckin, openFactors, migrateFactors } from './anxiety.js';
 import { renderTimeline } from './timeline.js';
 import { renderSearch } from './search.js';
 import { renderInsights } from './insights.js';
@@ -77,6 +77,7 @@ async function initSW() {
   if (!('serviceWorker' in navigator)) return;
   const hadController = !!navigator.serviceWorker.controller;
   try { reg = await navigator.serviceWorker.register('./sw.js'); } catch (e) { return; }
+  if (!reg) return;
   if (reg.waiting && hadController) showUpdate(reg.waiting);
   reg.addEventListener('updatefound', () => { const w = reg.installing; w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) showUpdate(w); }); });
   let reloaded = false;
@@ -96,7 +97,7 @@ const ctx = {
 };
 
 async function boot() {
-  await db.open(); await db.loadSettings(); await seed(); syncFromDb(); watchSystem();
+  await db.open(); await db.loadSettings(); await seed(); await migrateFactors(); syncFromDb(); watchSystem();
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   await initLock(resetAll);
   addEventListener('hashchange', route);

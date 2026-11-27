@@ -2,6 +2,7 @@
 import { h, toast, saveFile, dateKey, addDays, fromKey } from './util.js';
 import * as db from './db.js';
 import { entriesToMarkdown } from './entry.js';
+import { migrateFactor } from './anxiety.js';
 
 const DAY = 864e5, REMIND_DAYS = 14;
 const blobToDataUrl = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
@@ -41,7 +42,7 @@ export async function importJSON(file) {
     const cur = new Map((await db.all(store)).map(x => [x[key], x]));
     await db.putMany(store, (list || []).filter(x => { const c = cur.get(x[key]); return !c || (newer && (x.updatedAt || '') > (c.updatedAt || '')); }));
   };
-  await mergeBy('checkins', 'id', d.checkins); await mergeBy('factors', 'dateKey', d.factors, true);
+  await mergeBy('checkins', 'id', d.checkins); await mergeBy('factors', 'dateKey', (d.factors || []).map(migrateFactor), true);
   await mergeBy('templates', 'id', d.templates); await mergeBy('savedSearches', 'id', d.savedSearches);
   // notes: union of list items
   const mine = (await db.get('anxietyNotes', 'main')), theirs = (d.anxietyNotes || []).find(n => n.id === 'main');

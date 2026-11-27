@@ -1,5 +1,5 @@
 // util.js — small helpers shared by all modules: DOM builder, dates, overlays, toasts.
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 
 /** Tiny hyperscript helper: h('div',{class:'x',onclick:fn},child,...) */
 export function h(tag, props, ...kids) {
@@ -72,8 +72,9 @@ export function toast(msg) {
 export function openOverlay(title, build, opts = {}) {
   const body = h('div', { class: 'ov-body' });
   const actions = h('div', { class: 'ov-actions' });
-  const titleEl = h('h2', {}, title);
-  const ov = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+  const plain = Array.isArray(title) ? title.join(' ') : title;
+  const titleEl = h('h2', {}, Array.isArray(title) ? title.map((t, i) => h('span', { class: i ? 'sub-title' : '' }, t)) : title);
+  const ov = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': plain },
     h('header', { class: 'ov-head' }, h('button', { class: 'btn ghost', onclick: () => api.close() }, '‹ Back'), titleEl, actions), body);
   const api = {
     el: ov, body, actions,
