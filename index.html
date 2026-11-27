@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-theme="paper" data-mode="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Journal</title>
+  <meta name="description" content="A private, offline journal. All data stays on your device.">
+  <meta name="theme-color" content="#f6f1e7">
+  <meta name="color-scheme" content="light dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Journal">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <!-- Blocking on purpose: applies saved theme before first paint (no flash) -->
+  <script src="theme-boot.js"></script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <main id="view" tabindex="-1" aria-live="polite"></main>
+    <nav id="tabbar" aria-label="Main"></nav>
+  </div>
+  <noscript>This app needs JavaScript.</noscript>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
