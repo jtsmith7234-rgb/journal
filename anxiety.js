@@ -118,17 +118,17 @@ export async function openFactors(dKey = dateKey(), onSaved) {
     const meals = mealChips(f.skippedMeals);
     const customCtl = customDefs.map(d => {
       const cur = (f.custom || {})[d.id];
-      if (d.type === 'yesno') { const c = chips([{ v: true, l: 'Yes' }, { v: false, l: 'No' }], cur == null ? [] : [cur], { multi: false, label: d.name }); return { d, get: () => c.get(), el: h('div', { class: 'field' }, h('span', { class: 'lbl' }, d.name), c.el) }; }
+      if (d.type === 'yesno') { const c = chips([{ v: true, l: 'Yes' }, { v: false, l: 'No' }], cur == null ? [] : [cur], { multi: false, label: d.name }); return { d, get: () => c.get() ?? false, el: h('div', { class: 'field' }, h('span', { class: 'lbl' }, d.name), c.el) }; }
       const i = numIn('d-c-' + d.id, cur, { step: 'any' }); return { d, get: () => i.value === '' ? undefined : +i.value, el: field(d.name, i, 'd-c-' + d.id) };
     });
     const n = el => el.value === '' ? null : +el.value;
     const save = async () => {
-      const rec = { dateKey: dKey, sleepHrs: n(sleep), caffeineCups: n(cups), caffeineAfter2pm: after2.get() ?? null, alcohol: n(alc), exercise: ex.get() ?? null,
+      const rec = { dateKey: dKey, sleepHrs: n(sleep), caffeineCups: n(cups), caffeineAfter2pm: after2.get() ?? false, alcohol: n(alc), exercise: ex.get() ?? null,
         workStress: work.get(), homeStress: home.get(), skippedMeals: meals.get(),
         custom: Object.fromEntries(customCtl.map(c => [c.d.id, c.get()]).filter(x => x[1] !== undefined)), updatedAt: new Date().toISOString() };
       await db.put('factors', rec); toast('Factors saved ✓'); api.close(); onSaved && onSaved();
     };
-    body.append(h('p', { class: 'muted' }, 'Quick taps, once a day. Anything left blank counts as “not logged”. Tap a selected pill again to clear it.'),
+    body.append(h('p', { class: 'muted' }, 'Quick taps, once a day. Yes/No questions count as No if you skip them; other blanks count as “not logged”.'),
       field('Sleep last night (hours)', sleep, 'd-sleep'), field('Caffeine (cups)', cups, 'd-cups'),
       h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Any caffeine after 2pm?'), after2.el),
       field('Alcohol (drinks)', alc, 'd-alc'), h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Exercise'), ex.el),
