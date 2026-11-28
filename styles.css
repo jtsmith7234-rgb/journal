@@ -155,3 +155,7 @@ input[type=datetime-local], input[type=date] { min-width: 0; max-width: 100%; -w
 input[type=datetime-local] { padding-left: 10px; padding-right: 6px; font-size: max(16px, .95rem); }
 #f-when { min-width: 205px; }
 .entry-form .btn[aria-haspopup] { padding: 0 12px; }
+.dream-card { padding: 12px 14px; margin: 0 0 14px; }
+.dream-card summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.dream-card textarea { min-height: 110px; }
+.dream-view { margin: 12px 0; } .dream-view h4 { margin: 0 0 6px; }

@@ -1,7 +1,7 @@
 /* sw.js — offline cache. Bump VERSION (and util.js VERSION) on each release.
  * Strategy: precache the app shell; cache-first for same-origin GETs.
  * A new worker waits until the user taps "Refresh" (message SKIP_WAITING). */
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const CACHE = 'journal-' + VERSION;
 const FILES = ['./', 'index.html', 'styles.css', 'theme-boot.js', 'app.js', 'util.js', 'db.js', 'theme.js', 'photos.js', 'entry.js', 'anxiety.js', 'anxinsights.js',
   'timeline.js', 'search.js', 'insights.js', 'settings.js', 'backup.js', 'pdf.js', 'report.js', 'demo.js', 'lock.js', 'manifest.json',

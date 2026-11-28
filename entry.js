@@ -25,6 +25,7 @@ export function entryCard(e, { anx, hl, onOpen }) {
     h('div', { class: 'ec-main' },
       h('div', { class: 'ec-meta' }, h('span', {}, fmtDay(e.createdAt), ' · ', fmtTime(e.createdAt)), moodEl(e.mood),
         e.favorite ? h('span', { class: 'star', 'aria-label': 'Favorite' }, '★') : null,
+        e.dream ? h('span', { 'aria-label': 'Has dream notes', title: 'Dream logged' }, '🌙') : null,
         a != null && a >= 0 ? h('span', { class: 'badge', title: 'Anxiety check-in that day' }, 'Anxiety ', a) : null),
       h('h3', {}, highlight(titleOf(e), hl)), preview, tagRow),
     thumb);
@@ -44,11 +45,11 @@ export async function allTags() {
 export async function entryForm({ entry, isDraft, onSaved, autofocus, slot }) {
   const known = await allTags();
   const templates = (await db.all('templates')).sort((a, b) => (a.order || 0) - (b.order || 0));
-  let st = entry ? { text: entry.text, title: entry.title, mood: entry.mood, tags: [...entry.tags], when: toLocalInput(entry.createdAt), photos: entry.photos.map(id => ({ id, saved: true })) }
-                 : { text: '', title: '', mood: 3, tags: [], when: null, photos: [] };
+  let st = entry ? { text: entry.text, title: entry.title, mood: entry.mood, tags: [...entry.tags], when: toLocalInput(entry.createdAt), photos: entry.photos.map(id => ({ id, saved: true })), dream: { ...(entry.dream || {}) } }
+                 : { text: '', title: '', mood: 3, tags: [], when: null, photos: [], dream: {} };
   if (isDraft) {
     const d = await db.get('draft', 'entry');
-    if (d) st = { text: d.text || '', title: d.title || '', mood: d.mood || 3, tags: d.tags || [], when: d.when || null, photos: d.photos || [] };
+    if (d) st = { text: d.text || '', title: d.title || '', mood: d.mood || 3, tags: d.tags || [], when: d.when || null, photos: d.photos || [], dream: d.dream || {} };
   }
   const nowStr = () => toLocalInput(new Date());
   const whenInput = h('input', { type: 'datetime-local', id: 'f-when', value: st.when || nowStr() });
@@ -111,11 +112,32 @@ export async function entryForm({ entry, isDraft, onSaved, autofocus, slot }) {
     document.body.append(menu);
   }
 
+
+  // dreams & sleep (optional)
+  const dr = { ...(st.dream || {}) };
+  const drText = h('textarea', { id: 'f-dream', rows: 4, placeholder: 'What do you remember? Even a few words…', 'aria-label': 'Dream', value: dr.text || '' });
+  drText.addEventListener('input', () => { dr.text = drText.value; persist(); });
+  const pillRow = (key, label, opts) => {
+    const wrap = h('div', { class: 'chips', role: 'group', 'aria-label': label });
+    const draw = () => { clear(wrap); opts.forEach(([v, l]) => wrap.append(h('button', { type: 'button', class: 'chip' + (dr[key] === v ? ' on' : ''), 'aria-pressed': String(dr[key] === v),
+      onclick: () => { if (dr[key] === v) delete dr[key]; else dr[key] = v; draw(); persist(); } }, l))); };
+    draw(); return h('div', { class: 'field' }, h('span', { class: 'lbl' }, label), wrap);
+  };
+  const dreamHas = () => !!(dr.text || dr.type || dr.quality || dr.wakings);
+  const dreamBox = h('details', { class: 'card dream-card' });
+  if (dreamHas()) dreamBox.open = true;
+  dreamBox.append(h('summary', {}, '🌙 Dreams & sleep (optional)'),
+    h('div', { class: 'field' }, h('label', { for: 'f-dream' }, 'Last night’s dream'), drText),
+    pillRow('type', 'Dream feel', [['pleasant', 'Pleasant'], ['neutral', 'Neutral'], ['strange', 'Strange'], ['bad', 'Upsetting'], ['nightmare', 'Nightmare'], ['none', 'Don’t recall']]),
+    pillRow('quality', 'Sleep quality', [[1, '1 Poor'], [2, '2'], [3, '3 Okay'], [4, '4'], [5, '5 Great']]),
+    pillRow('wakings', 'Woke up during the night', [['none', 'No'], ['once', 'Once'], ['several', '2 or more']]));
+  const dreamOut = () => { const o = {}; if (dr.text && dr.text.trim()) o.text = dr.text.trim(); ['type', 'quality', 'wakings'].forEach(k => { if (dr[k] != null) o[k] = dr[k]; }); return Object.keys(o).length ? o : null; };
+
   // draft autosave
   const persist = debounce(async () => {
     if (!isDraft) return;
-    const d = { id: 'entry', text: text.value, title: title.value, mood, tags, when: touchedWhen ? whenInput.value : null, photos: st.photos.filter(p => !p.saved) };
-    const empty = !d.text && !d.title && !d.tags.length && !d.photos.length && !d.when && d.mood === 3;
+    const d = { id: 'entry', text: text.value, title: title.value, mood, tags, when: touchedWhen ? whenInput.value : null, photos: st.photos.filter(p => !p.saved), dream: dreamOut() };
+    const empty = !dreamOut() && !d.text && !d.title && !d.tags.length && !d.photos.length && !d.when && d.mood === 3;
     if (empty) await db.del('draft', 'entry'); else await db.put('draft', d);
   }, 350);
   [text, title].forEach(i => i.addEventListener('input', persist));
@@ -125,14 +147,14 @@ export async function entryForm({ entry, isDraft, onSaved, autofocus, slot }) {
   // make sure last keystrokes hit the DB when hidden: write immediately
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'hidden' && isDraft && text.isConnected) {
-      const d = { id: 'entry', text: text.value, title: title.value, mood, tags, when: touchedWhen ? whenInput.value : null, photos: st.photos.filter(p => !p.saved) };
-      if (d.text || d.title || d.tags.length || d.photos.length) await db.put('draft', d);
+      const d = { id: 'entry', text: text.value, title: title.value, mood, tags, when: touchedWhen ? whenInput.value : null, photos: st.photos.filter(p => !p.saved), dream: dreamOut() };
+      if (dreamOut() || d.text || d.title || d.tags.length || d.photos.length) await db.put('draft', d);
     }
   });
 
   async function save() {
     const body = text.value.trim();
-    if (!body && !title.value.trim() && !st.photos.length) { toast('Write something first'); text.focus(); return; }
+    if (!body && !title.value.trim() && !st.photos.length && !dreamOut()) { toast('Write something first'); text.focus(); return; }
     const when = whenInput.value ? new Date(whenInput.value) : new Date();
     const useNow = !entry && !touchedWhen;
     const created = useNow ? new Date() : when;
@@ -142,8 +164,9 @@ export async function entryForm({ entry, isDraft, onSaved, autofocus, slot }) {
     const firstLine = body.split('\n')[0].trim().slice(0, 80);
     const rec = { ...(entry || {}), id: entry ? entry.id : uid(), createdAt: created.toISOString(), dateKey: dateKey(created),
       title: title.value.trim() || firstLine, text: body, mood, tags: [...tags], favorite: entry ? entry.favorite : false, photos: photoIds, updatedAt: new Date().toISOString() };
+    const dOut = dreamOut(); if (dOut) rec.dream = dOut; else delete rec.dream;
     await db.put('entries', rec);
-    if (isDraft) { await db.del('draft', 'entry'); text.value = ''; title.value = ''; tags = []; mood = 3; st = { photos: [] }; touchedWhen = false; whenInput.value = nowStr(); drawTags(); drawPhotos(); sync(); known.splice(0, known.length, ...await allTags()); drawSugg(); }
+    if (isDraft) { await db.del('draft', 'entry'); text.value = ''; title.value = ''; tags = []; mood = 3; st = { photos: [] }; for (const k of Object.keys(dr)) delete dr[k]; drText.value = ''; dreamBox.open = false; dreamBox.querySelectorAll('.chip.on').forEach(c => { c.classList.remove('on'); c.setAttribute('aria-pressed', 'false'); }); touchedWhen = false; whenInput.value = nowStr(); drawTags(); drawPhotos(); sync(); known.splice(0, known.length, ...await allTags()); drawSugg(); }
     toast('Entry saved ✓');
     onSaved && onSaved(rec);
   }
@@ -154,6 +177,7 @@ export async function entryForm({ entry, isDraft, onSaved, autofocus, slot }) {
     h('div', { class: 'row between wrap' }, h('div', { class: 'field grow' }, h('label', { for: 'f-when' }, 'Date & time'), whenInput), tmplBtn),
     slot || null,
     h('div', { class: 'field' }, h('label', { for: 'f-text' }, 'What’s going on?'), text),
+    dreamBox,
     h('div', { class: 'field' }, h('span', { class: 'lbl', id: 'mood-lbl' }, 'Mood'), moodRow),
     h('div', { class: 'field' }, h('label', { for: 'f-tags' }, 'Tags'), tagBox, tagIn, sugg),
     h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Photos'), photoRow,
@@ -161,6 +185,13 @@ export async function entryForm({ entry, isDraft, onSaved, autofocus, slot }) {
     h('button', { class: 'btn primary block big', type: 'submit' }, entry ? 'Save changes' : 'Save entry'));
   if (autofocus) setTimeout(() => title.focus(), 50);
   return form;
+}
+
+export const DREAM_TYPES = { pleasant: 'Pleasant', neutral: 'Neutral', strange: 'Strange', bad: 'Upsetting', nightmare: 'Nightmare', none: 'Don’t recall' };
+export const WAKINGS = { none: 'No', once: 'Once', several: '2 or more' };
+export const dreamMeta = d => [d.type && 'Dream: ' + DREAM_TYPES[d.type], d.quality && `Sleep quality ${d.quality}/5`, d.wakings && 'Woke at night: ' + WAKINGS[d.wakings]].filter(Boolean).join(' | ');
+function dreamView(d) {
+  return h('div', { class: 'card dream-view' }, h('h4', {}, '🌙 Dreams & sleep'), d.text ? h('p', { class: 'full-text' }, d.text) : null, dreamMeta(d) ? h('p', { class: 'muted small' }, dreamMeta(d)) : null);
 }
 
 /* ---------------- Detail ---------------- */
@@ -177,10 +208,11 @@ export async function openEntryDetail(id, onChange) {
         h('div', { class: 'ec-meta' }, h('span', {}, fmtLong(e.createdAt), ' · ', fmtTime(e.createdAt)), moodEl(e.mood), e.favorite ? h('span', { class: 'star' }, '★') : null),
         h('h2', {}, e.title || 'Untitled'),
         h('p', { class: 'full-text' }, e.text),
+        e.dream ? dreamView(e.dream) : null,
         (e.tags || []).length ? h('div', { class: 'tags' }, e.tags.map(t => h('span', { class: 'tag' }, '#' + t))) : null, photos),
         cks.length ? h('div', { class: 'card' }, h('h3', {}, 'Anxiety check-ins this day'),
           cks.map(c => h('button', { class: 'row-btn', onclick: () => openCheckin({ existing: c, onSaved: () => { draw(); onChange && onChange(); } }) },
-            fmtTime(c.timestamp), ' — level ', c.level, c.levelAfter != null ? ` → ${c.levelAfter}` : '', c.situation ? ' · ' + c.situation : ''))) : null,
+            fmtTime(c.timestamp), ' — level ', c.level, c.levelAfter != null ? ` → ${c.levelAfter}` : '', c.situation ? ' · ' + c.situation : ''))) : '',
         h('div', { class: 'row wrap gap' },
           h('button', { class: 'btn', onclick: () => edit(e) }, 'Edit'),
           h('button', { class: 'btn', 'aria-pressed': String(!!e.favorite), onclick: async () => { e.favorite = !e.favorite; e.updatedAt = new Date().toISOString(); await db.put('entries', e); toast(e.favorite ? 'Added to favorites' : 'Removed from favorites'); draw(); onChange && onChange(); } }, e.favorite ? '★ Unfavorite' : '☆ Favorite'),
@@ -203,6 +235,7 @@ export async function entriesToMarkdown(entries) {
     if (e.tags.length) out.push('', 'Tags: ' + e.tags.map(t => '#' + t).join(' '));
     if (e.photos.length) out.push('', `(${e.photos.length} photo${e.photos.length > 1 ? 's' : ''} not included in Markdown)`);
     out.push('', e.text, '');
+    if (e.dream) { out.push('**Dreams & sleep**' + (dreamMeta(e.dream) ? ' (' + dreamMeta(e.dream) + ')' : ''), ''); if (e.dream.text) out.push(e.dream.text, ''); }
     const cks = checkins.filter(c => c.dateKey === e.dateKey);
     if (cks.length && db.anxietyOn()) { out.push('Anxiety check-ins that day:'); cks.forEach(c => out.push(`- ${fmtTime(c.timestamp)}: level ${c.level}/10${c.levelAfter != null ? ` → ${c.levelAfter}` : ''}${c.situation ? ' — ' + c.situation : ''}`)); out.push(''); }
     out.push('---', '');

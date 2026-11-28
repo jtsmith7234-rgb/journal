@@ -73,7 +73,7 @@ export async function renderSearch(root) {
     const terms = raw && !p ? raw.toLowerCase().split(/\s+/).filter(Boolean) : [];
     let list = entries.filter(e => {
       if (raw) {
-        const hay = (e.title + ' ' + e.text + ' ' + (e.tags || []).join(' ')).toLowerCase();
+        const hay = (e.title + ' ' + e.text + ' ' + (e.tags || []).join(' ') + ' ' + ((e.dream && e.dream.text) || '')).toLowerCase();
         const textOk = terms.length ? terms.every(t => hay.includes(t)) : hay.includes(raw.toLowerCase());
         if (!(textOk || dateMatch(p, e))) return false;
       }

@@ -5,6 +5,7 @@ import { h, openOverlay, MOODS, dateKey, fromKey, addDays, fmtLong, fmtTime, mon
 import { buildModel, compare, lag, coping, factorDefs } from './anxinsights.js';
 import { mealsOf, migrateFactor } from './anxiety.js';
 import { collectData } from './backup.js';
+import { dreamMeta } from './entry.js';
 
 export const DATA_BEGIN = '%JOURNAL-DATA-BEGIN\n', DATA_END = '\n%JOURNAL-DATA-END';
 const accent = () => { try { return JTheme.palette(JTheme.load(), 'light').accentText; } catch (e) { return '#0f766e'; } };
@@ -60,6 +61,7 @@ function renderDay(doc, k, es, cs, f, cache) {
     doc.para(`${tlabel(e.createdAt)}   Mood: ${mname(e.mood)} (${e.mood}/5)${e.favorite ? '   * Favorite' : ''}`, { size: 8.5, color: '#666666', gap: 1, x: M + 4 });
     if (e.title) doc.para(e.title, { size: 11.5, font: 'b', gap: 2, x: M + 4, width: PW - 2 * M - 8 });
     if (e.text && e.text.trim() !== e.title) doc.para(e.text, { size: 10, gap: 3, x: M + 4, width: PW - 2 * M - 8 });
+    if (e.dream) { doc.para('Dreams & sleep' + (dreamMeta(e.dream) ? ' (' + dreamMeta(e.dream) + ')' : ''), { size: 9, font: 'b', color: '#555555', gap: 1, x: M + 4 }); if (e.dream.text) doc.para(e.dream.text, { size: 9.5, font: 'i', gap: 3, x: M + 4, width: PW - 2 * M - 8 }); }
     if ((e.tags || []).length) doc.para(e.tags.map(t => '#' + t).join('  '), { size: 8.5, color: doc.accent, gap: 3, x: M + 4 });
     doc.imageRow((e.photos || []).slice(0, 4).map(id => cache.get(id)).filter(Boolean));
     if ((e.photos || []).length > 4) doc.para(`(+${e.photos.length - 4} more photos, stored in the app)`, { size: 8, color: '#777777', x: M + 4 });
@@ -176,6 +178,15 @@ export async function exportMonthlyReport(month) {
     if (sc.size) S.push('Most common body sensations: ' + [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => `${x[0]} (${x[1]}x)`).join(', ') + '.');
     const cp = coping(checkins).filter(r => r.drop > 0); if (cp.length) S.push(`What helped most: ${cp[0].action} (average drop of ${round1(cp[0].drop)} points over ${cp[0].n} use${cp[0].n > 1 ? 's' : ''}).`);
   } else if (db.anxietyOn()) S.push('No anxiety check-ins were logged this month.');
+  const dEs = entries.filter(e => e.dream);
+  if (dEs.length) {
+    const dq = dEs.map(e => e.dream.quality).filter(x => x != null), nm = dEs.filter(e => e.dream.type === 'nightmare').length, wk = dEs.filter(e => e.dream.text).length;
+    S.push(`Dreams and sleep were noted in ${dEs.length} ${dEs.length === 1 ? 'entry' : 'entries'}${wk ? ` (${wk} with a dream written down)` : ''}${dq.length ? `; average sleep quality ${round1(avg(dq))}/5` : ''}${nm ? `; ${nm} nightmare${nm > 1 ? 's' : ''}` : ''}.`);
+    const byDay = new Map(); dEs.forEach(e => { if (e.dream.quality != null) byDay.set(e.dateKey, e.dream.quality); });
+    const mood = k => { const m = entries.filter(e => e.dateKey === k).map(e => e.mood); return m.length ? avg(m) : null; };
+    const lo = [...byDay].filter(([, q]) => q <= 2).map(([k]) => mood(k)).filter(x => x != null), hi = [...byDay].filter(([, q]) => q >= 4).map(([k]) => mood(k)).filter(x => x != null);
+    if (lo.length >= 2 && hi.length >= 2) S.push(`Mood averaged ${round1(avg(lo))}/5 on days with poor sleep (1-2) vs ${round1(avg(hi))}/5 on days with good sleep (4-5).`);
+  }
   const fAvg = (key) => { const v = factors.map(f => f[key]).filter(x => x != null); return v.length ? round1(avg(v)) : null; };
   const fb = [['sleepHrs', 'sleep', 'hrs'], ['caffeineCups', 'caffeine', 'cups'], ['workStress', 'work stress', '/3'], ['homeStress', 'home stress', '/3']].map(([k, l, u]) => { const a = fAvg(k); return a === null ? null : `${l} ${a}${u === '/3' ? '/3' : ' ' + u}`; }).filter(Boolean);
   if (factors.length) S.push(`Daily factors were logged on ${factors.length} days. Averages: ${fb.join(', ')}.`);
