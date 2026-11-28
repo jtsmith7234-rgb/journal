@@ -3,27 +3,39 @@ import { h, toast, saveFile, dateKey, addDays, fromKey } from './util.js';
 import * as db from './db.js';
 import { entriesToMarkdown } from './entry.js';
 import { migrateFactor } from './anxiety.js';
+import { exportBackupPDF } from './report.js';
 
 const DAY = 864e5, REMIND_DAYS = 14;
 const blobToDataUrl = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
 function dataUrlToBlob(u) { const [head, b64] = u.split(','); const mime = head.match(/:(.*?);/)[1]; const bin = atob(b64); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new Blob([a], { type: mime }); }
 
-export async function exportJSON() {
+/** Everything that gets backed up (PIN hash intentionally NOT included). */
+export async function collectData() {
   const photos = [];
   for (const p of await db.all('photos')) photos.push({ id: p.id, blob: await blobToDataUrl(p.blob), thumb: p.thumb ? await blobToDataUrl(p.thumb) : null });
   const settings = (await db.all('settings')).filter(s => !['lastExport', 'firstRun', 'seeded', 'bannerSnooze'].includes(s.key));
-  const data = { app: 'journal', format: 1, exportedAt: new Date().toISOString(),
+  return { app: 'journal', format: 1, exportedAt: new Date().toISOString(),
     entries: await db.all('entries'), photos, checkins: await db.all('checkins'), factors: await db.all('factors'),
     templates: await db.all('templates'), savedSearches: await db.all('savedSearches'), anxietyNotes: await db.all('anxietyNotes'), settings,
-    appearance: JSON.parse(localStorage.getItem('journal.appearance') || '{}') };   // PIN hash intentionally NOT exported
-  await saveFile(`journal-backup-${dateKey()}.json`, JSON.stringify(data), 'application/json');
+    appearance: JSON.parse(localStorage.getItem('journal.appearance') || '{}') };
+}
+/** Raw JSON backup (the PDF backup in report.js is the readable one). */
+export async function exportJSON() {
+  await saveFile(`journal-backup-${dateKey()}.json`, JSON.stringify(await collectData()), 'application/json');
   await db.setSetting('lastExport', new Date().toISOString());
   toast('Backup exported ✓');
 }
 
 /** Merge a backup file into the local DB. Existing records are kept unless the import copy is newer. */
 export async function importJSON(file) {
-  let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That is not a valid JSON file'); return; }
+  let d;
+  try {
+    if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {   // PDF backups carry a hidden JSON copy
+      const t = new TextDecoder('latin1').decode(await file.arrayBuffer()), B = '%JOURNAL-DATA-BEGIN\n', a = t.indexOf(B), z = t.lastIndexOf('\n%JOURNAL-DATA-END');
+      if (a < 0 || z < 0) { toast('This PDF has no restorable Journal data'); return; }
+      d = JSON.parse(t.slice(a + B.length, z));
+    } else d = JSON.parse(await file.text());
+  } catch (e) { toast('Could not read that file'); return; }
   if (d.app !== 'journal') { toast('Not a Journal backup'); return; }
   const stat = { entries: 0, skipped: 0 };
   const have = new Map((await db.all('entries')).map(e => [e.id, e]));
@@ -71,7 +83,7 @@ export async function backupBanner() {
   const snooze = db.setting('bannerSnooze', 0);
   if (since < REMIND_DAYS * DAY || Date.now() < snooze) return null;
   const b = h('div', { class: 'banner', role: 'status' }, h('span', {}, last ? `It’s been ${Math.floor(since / DAY)} days since your last backup.` : 'You haven’t exported a backup yet.'),
-    h('button', { class: 'btn', onclick: async () => { await exportJSON(); b.remove(); } }, 'Export now'),
+    h('button', { class: 'btn', onclick: async () => { await exportBackupPDF(); b.remove(); } }, 'Back up now'),
     h('button', { class: 'btn ghost', 'aria-label': 'Dismiss for a day', onclick: async () => { await db.setSetting('bannerSnooze', Date.now() + DAY); b.remove(); } }, '✕'));
   return b;
 }

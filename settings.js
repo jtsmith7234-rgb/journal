@@ -2,6 +2,7 @@
 import { h, clear, uid, moodEl, toast, confirmBox, openOverlay, dateKey, addDays, VERSION } from './util.js';
 import * as db from './db.js';
 import { exportJSON, importJSON, exportRangeMarkdown } from './backup.js';
+import { exportBackupPDF, openMonthlyPicker } from './report.js';
 import { loadDemo, removeDemo, hasDemo } from './demo.js';
 import { getLock, setPin, verifyPin, removePin, setTiming } from './lock.js';
 import { applyAppearance, currentAppearance, saveAppearance, resetAppearance } from './theme.js';
@@ -29,10 +30,13 @@ export async function renderSettings(root, ctx) {
         h('button', { class: 'btn danger', onclick: () => removeLock(redraw) }, 'Turn off lock')]
         : h('button', { class: 'btn primary', onclick: () => pinSetup(redraw, false) }, 'Set up PIN lock'),
       h('p', { class: 'muted small' }, 'Face ID / Touch ID is not offered: WebAuthn is unreliable in iPhone home-screen web apps, so this app uses a PIN only. Forgot your PIN? The only way back in is resetting app data, so export a backup first. The lock hides the app; it does not encrypt data stored on the device.')),
-    sec('Backup & export',
-      h('p', { class: 'muted small' }, db.setting('lastExport') ? 'Last export: ' + new Date(db.setting('lastExport')).toLocaleString() : 'No export yet. A reminder appears every 14 days.'),
-      h('div', { class: 'row gap wrap' }, h('button', { class: 'btn primary', onclick: exportJSON.bind(null) }, 'Export all data (JSON)'),
-        h('label', { class: 'btn', for: 'imp' }, 'Import JSON'), h('input', { id: 'imp', type: 'file', accept: 'application/json,.json', class: 'sr-file', onchange: async e => { if (e.target.files[0]) { await importJSON(e.target.files[0]); e.target.value = ''; redraw(); } } })),
+    sec('Backup & reports',
+      h('p', { class: 'muted small' }, db.setting('lastExport') ? 'Last backup: ' + new Date(db.setting('lastExport')).toLocaleString() : 'No backup yet. A reminder appears every 14 days.'),
+      h('button', { class: 'btn primary block', onclick: exportBackupPDF }, 'Back up now (readable PDF)'),
+      h('p', { class: 'muted small' }, 'A PDF log of everything you wrote. It also holds a hidden full copy, so you can restore from it with Import.'),
+      h('div', { class: 'row gap wrap' }, h('label', { class: 'btn', for: 'imp' }, 'Import backup (PDF or JSON)'), h('input', { id: 'imp', type: 'file', accept: 'application/pdf,.pdf,application/json,.json', class: 'sr-file', onchange: async e => { if (e.target.files[0]) { await importJSON(e.target.files[0]); e.target.value = ''; redraw(); } } }),
+        h('button', { class: 'btn', onclick: exportJSON }, 'Export raw JSON')),
+      row('Monthly insight report (PDF)', 'Summary, charts, correlations and the full log', openMonthlyPicker),
       row('Export entries to Markdown', 'Choose a date range', () => openRange())),
     sec('Demo data',
       h('p', { class: 'muted small' }, 'Fill the app with ~75 days of sample entries, check-ins and factors to try Insights. Demo items are labelled internally and removed without touching your real data.'),

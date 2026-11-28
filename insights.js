@@ -3,12 +3,13 @@ import { h, clear, dateKey, fromKey, addDays, avg, round1, moodColor, MOODS, mon
 import * as db from './db.js';
 import { renderAnxiety, openDay } from './anxinsights.js';
 import { renderNotes } from './anxiety.js';
+import { openMonthlyPicker } from './report.js';
 
 let sub = 'general', trendMode = 'weekly', calMonth = new Date();
 
 export async function renderInsights(root) {
   clear(root);
-  root.append(h('h1', { class: 'view-title' }, 'Insights'));
+  root.append(h('div', { class: 'row between center-y' }, h('h1', { class: 'view-title' }, 'Insights'), h('button', { class: 'btn small', onclick: openMonthlyPicker }, '📄 Monthly PDF')));
   const subs = [['general', 'General']].concat(db.anxietyOn() ? [['anxiety', 'Anxiety'], ['notes', 'Notes']] : []);
   if (!subs.find(s => s[0] === sub)) sub = 'general';
   root.append(h('div', { class: 'seg', role: 'tablist' }, subs.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(sub === k), onclick: () => { sub = k; renderInsights(root); } }, l))));

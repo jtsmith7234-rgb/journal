@@ -1,5 +1,5 @@
 // util.js — small helpers shared by all modules: DOM builder, dates, overlays, toasts.
-export const VERSION = '1.2.0';
+export const VERSION = '1.3.0';
 
 /** Tiny hyperscript helper: h('div',{class:'x',onclick:fn},child,...) */
 export function h(tag, props, ...kids) {
@@ -121,4 +121,17 @@ export function highlight(text, terms) {
   const re = new RegExp('(' + terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'ig');
   text.split(re).forEach((part, i) => frag.append(i % 2 ? h('mark', {}, part) : part));
   return frag;
+}
+
+/** Modal with a fresh-tap button so the iOS share sheet is allowed (generation may take a few seconds). */
+export function deliverFile(name, blob, mime = 'application/pdf', note = '') {
+  const wrap = h('div', { class: 'modal-wrap', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'File ready' });
+  const file = new File([blob], name, { type: mime });
+  const share = async () => {
+    try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+    const url = URL.createObjectURL(blob); const a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 15000);
+  };
+  wrap.append(h('div', { class: 'modal card' }, h('h3', {}, 'Your PDF is ready'), h('p', {}, name), h('p', { class: 'muted small' }, `${(blob.size / 1048576).toFixed(1)} MB. ${note}`),
+    h('button', { class: 'btn primary big block', onclick: share }, 'Save or share…'), h('button', { class: 'btn block ghost', onclick: () => wrap.remove() }, 'Done')));
+  document.body.append(wrap);
 }
