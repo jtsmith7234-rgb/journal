@@ -1,5 +1,5 @@
 // util.js — small helpers shared by all modules: DOM builder, dates, overlays, toasts.
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 
 /** Tiny hyperscript helper: h('div',{class:'x',onclick:fn},child,...) */
 export function h(tag, props, ...kids) {
@@ -131,7 +131,17 @@ export function deliverFile(name, blob, mime = 'application/pdf', note = '') {
     try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; } } catch (e) { if (e.name === 'AbortError') return; }
     const url = URL.createObjectURL(blob); const a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 15000);
   };
+  let viewUrl = null;
+  const view = () => {
+    if (!viewUrl) viewUrl = URL.createObjectURL(blob);
+    if (mime !== 'application/pdf') { share(); return; }
+    const w = window.open(viewUrl, '_blank');
+    if (w) return;
+    const frame = h('div', { class: 'pdf-view' }, h('div', { class: 'pdf-bar' }, h('strong', {}, name), h('button', { class: 'btn', onclick: () => frame.remove() }, 'Close')), h('iframe', { src: viewUrl, title: name }));
+    document.body.append(frame);
+  };
   wrap.append(h('div', { class: 'modal card' }, h('h3', {}, 'Your PDF is ready'), h('p', {}, name), h('p', { class: 'muted small' }, `${(blob.size / 1048576).toFixed(1)} MB. ${note}`),
-    h('button', { class: 'btn primary big block', onclick: share }, 'Save or share…'), h('button', { class: 'btn block ghost', onclick: () => wrap.remove() }, 'Done')));
+    h('button', { class: 'btn primary big block', onclick: view }, 'View PDF'),
+    h('button', { class: 'btn big block', onclick: share }, 'Save or share…'), h('button', { class: 'btn block ghost', onclick: () => { wrap.remove(); if (viewUrl) setTimeout(() => URL.revokeObjectURL(viewUrl), 60000); } }, 'Done')));
   document.body.append(wrap);
 }

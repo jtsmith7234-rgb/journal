@@ -159,3 +159,9 @@ input[type=datetime-local] { padding-left: 10px; padding-right: 6px; font-size: 
 .dream-card summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
 .dream-card textarea { min-height: 110px; }
 .dream-view { margin: 12px 0; } .dream-view h4 { margin: 0 0 6px; }
+.alc-box { display: grid; gap: 8px; } .alc-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.stepper { display: inline-flex; align-items: center; gap: 12px; } .stepper output { min-width: 1.6em; text-align: center; font-weight: 700; font-size: 1.1rem; }
+.pdf-view { position: fixed; inset: 0; z-index: 200; background: var(--bg); display: flex; flex-direction: column; }
+.pdf-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: calc(env(safe-area-inset-top) + 8px) 14px 8px; border-bottom: 1px solid var(--border); }
+.pdf-view iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+.alc-box > .chip { justify-self: start; }

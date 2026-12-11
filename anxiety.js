@@ -110,7 +110,23 @@ export async function openFactors(dKey = dateKey(), onSaved) {
     const sleep = numIn('d-sleep', f.sleepHrs, { step: '0.25', min: 0, max: 24 });
     const cups = numIn('d-cups', f.caffeineCups, { min: 0 });
     const after2 = chips([{ v: true, l: 'Yes' }, { v: false, l: 'No' }], f.caffeineAfter2pm == null ? [] : [f.caffeineAfter2pm], { multi: false, label: 'Any caffeine after 2pm' });
-    const alc = numIn('d-alc', f.alcohol, { min: 0 });
+    // Alcohol: counts by drink type + optional note. Total feeds Insights as before.
+    const ALC = [['beer', 'Beer'], ['wine', 'Wine'], ['shots', 'Shots'], ['mixed', 'Mixed drink'], ['other', 'Other']];
+    const ad = { ...(f.alcoholDetail || (f.alcohol > 0 ? { other: f.alcohol } : {})) };
+    let alcNone = f.alcohol === 0;
+    const alcTotal = () => ALC.reduce((t, [k]) => t + (ad[k] || 0), 0);
+    const alcNote = h('input', { id: 'd-alc-note', type: 'text', placeholder: 'Details, e.g. 2 beers with dinner, 1 shot', value: f.alcoholNote || '', 'aria-label': 'Alcohol details' });
+    const alcBox = h('div', { class: 'alc-box' });
+    const drawAlc = () => { clear(alcBox);
+      alcBox.append(h('button', { type: 'button', class: 'chip' + (alcNone && !alcTotal() ? ' on' : ''), 'aria-pressed': String(alcNone && !alcTotal()), onclick: () => { alcNone = !alcNone; if (alcNone) ALC.forEach(([k]) => delete ad[k]); drawAlc(); } }, 'No drinks'));
+      ALC.forEach(([k, l]) => alcBox.append(h('div', { class: 'alc-row' }, h('span', {}, l),
+        h('div', { class: 'stepper' },
+          h('button', { type: 'button', class: 'chip sc', 'aria-label': `Fewer ${l}`, onclick: () => { ad[k] = Math.max(0, (ad[k] || 0) - 1); if (!ad[k]) delete ad[k]; drawAlc(); } }, '−'),
+          h('output', { 'aria-live': 'polite' }, String(ad[k] || 0)),
+          h('button', { type: 'button', class: 'chip sc', 'aria-label': `More ${l}`, onclick: () => { ad[k] = (ad[k] || 0) + 1; alcNone = false; drawAlc(); } }, '+')))));
+    };
+    drawAlc();
+    const alc = { el: h('div', {}, alcBox, h('div', { class: 'field' }, h('label', { for: 'd-alc-note' }, 'Notes (optional)'), alcNote)) };
     const ex = chips(['tennis', 'cycling', 'walk', 'run', 'none'], f.exercise, { multi: false, label: 'Exercise' });
     // New fields
     const work = scale(3, f.workStress ?? null, 'Work stress 0 to 3');
@@ -123,7 +139,7 @@ export async function openFactors(dKey = dateKey(), onSaved) {
     });
     const n = el => el.value === '' ? null : +el.value;
     const save = async () => {
-      const rec = { dateKey: dKey, sleepHrs: n(sleep), caffeineCups: n(cups), caffeineAfter2pm: after2.get() ?? false, alcohol: n(alc), exercise: ex.get() ?? null,
+      const rec = { dateKey: dKey, sleepHrs: n(sleep), caffeineCups: n(cups), caffeineAfter2pm: after2.get() ?? false, alcohol: alcTotal() > 0 ? alcTotal() : (alcNone ? 0 : null), alcoholDetail: alcTotal() > 0 ? { ...ad } : null, alcoholNote: alcNote.value.trim() || null, exercise: ex.get() ?? null,
         workStress: work.get(), homeStress: home.get(), skippedMeals: meals.get(),
         custom: Object.fromEntries(customCtl.map(c => [c.d.id, c.get()]).filter(x => x[1] !== undefined)), updatedAt: new Date().toISOString() };
       await db.put('factors', rec); toast('Factors saved ✓'); api.close(); onSaved && onSaved();
@@ -131,7 +147,7 @@ export async function openFactors(dKey = dateKey(), onSaved) {
     body.append(h('p', { class: 'muted' }, 'Quick taps, once a day. Yes/No questions count as No if you skip them; other blanks count as “not logged”.'),
       field('Sleep last night (hours)', sleep, 'd-sleep'), field('Caffeine (cups)', cups, 'd-cups'),
       h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Any caffeine after 2pm?'), after2.el),
-      field('Alcohol (drinks)', alc, 'd-alc'), h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Exercise'), ex.el),
+      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Alcohol'), alc.el), h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Exercise'), ex.el),
       h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Work stress (0–3)'), work.el),
       h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Stress at home / family (0–3)'), home.el),
       h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Skipped meals'), meals.el),

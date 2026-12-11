@@ -31,7 +31,7 @@ export function factorLine(f) {
   if (v(f.sleepHrs)) p.push(`Sleep ${f.sleepHrs} hrs`);
   if (v(f.caffeineCups)) p.push(`Caffeine ${f.caffeineCups} cup${f.caffeineCups === 1 ? '' : 's'}`);
   if (f.caffeineAfter2pm === true) p.push('Caffeine after 2pm');
-  if (v(f.alcohol)) p.push(`Alcohol ${f.alcohol}`);
+  if (v(f.alcohol)) { const nm = { beer: 'beer', wine: 'wine', shots: 'shot', mixed: 'mixed drink', other: 'other' }; const det = f.alcoholDetail ? Object.entries(f.alcoholDetail).filter(([, c]) => c > 0).map(([k, c]) => `${c} ${nm[k] || k}${c > 1 && k !== 'wine' && k !== 'other' ? 's' : ''}`).join(', ') : ''; p.push(`Alcohol ${f.alcohol}${det ? ' (' + det + ')' : ''}${f.alcoholNote ? ' - ' + f.alcoholNote : ''}`); }
   if (v(f.exercise)) p.push(`Exercise: ${f.exercise}`);
   if (v(f.workStress)) p.push(`Work stress ${f.workStress}/3`);
   if (v(f.homeStress)) p.push(`Home stress ${f.homeStress}/3`);
