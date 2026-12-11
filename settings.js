@@ -36,7 +36,7 @@ export async function renderSettings(root, ctx) {
       h('p', { class: 'muted small' }, 'A PDF log of everything you wrote. It also holds a hidden full copy, so you can restore from it with Import.'),
       h('div', { class: 'row gap wrap' }, h('label', { class: 'btn', for: 'imp' }, 'Import backup (PDF or JSON)'), h('input', { id: 'imp', type: 'file', accept: 'application/pdf,.pdf,application/json,.json', class: 'sr-file', onchange: async e => { if (e.target.files[0]) { await importJSON(e.target.files[0]); e.target.value = ''; redraw(); } } }),
         h('button', { class: 'btn', onclick: exportJSON }, 'Export raw JSON')),
-      row('Monthly insight report (PDF)', 'Summary, charts, correlations and the full log', openMonthlyPicker),
+      row('Reports (PDF)', 'Monthly report or connections across 30 days to all time', openMonthlyPicker),
       row('Export entries to Markdown', 'Choose a date range', () => openRange())),
     sec('Demo data',
       h('p', { class: 'muted small' }, 'Fill the app with ~75 days of sample entries, check-ins and factors to try Insights. Demo items are labelled internally and removed without touching your real data.'),

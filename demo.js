@@ -24,7 +24,10 @@ export async function loadDemo() {
     if (r() < 0.8) { const t = new Date(day); t.setHours(8 + Math.floor(r() * 12), Math.floor(r() * 60));
       entries.push({ id: uid(), demo: true, createdAt: t.toISOString(), dateKey: key, title: '', text: pick(r, anxious ? ANX_T : CALM_T), mood: anxious ? 1 + Math.floor(r() * 3) : 3 + Math.floor(r() * 3),
         tags: [pick(r, anxious ? TAGS_ANX : TAGS_CALM)], favorite: r() < 0.08, photos: [], updatedAt: t.toISOString() });
-      const e = entries[entries.length - 1]; e.title = e.text.split(/[.!?]/)[0].slice(0, 60); }
+      const e = entries[entries.length - 1]; e.title = e.text.split(/[.!?]/)[0].slice(0, 60);
+      if (r() < 0.75) { const q = Math.max(1, Math.min(5, Math.round(f.sleepHrs - 3 + (r() - .5) * 1.4))), nm = (anxious ? r() < 0.3 : r() < 0.04), bad = nm || (anxious ? r() < 0.4 : r() < 0.08);
+        e.dream = { quality: q, wakings: q <= 2 ? pick(r, ['once', 'several']) : pick(r, ['none', 'none', 'once']), type: nm ? 'nightmare' : bad ? 'bad' : pick(r, ['pleasant', 'neutral', 'strange', 'none']) };
+        if (e.dream.type !== 'none' && r() < 0.6) e.dream.text = nm ? 'Being chased and unable to move.' : 'Something about the lake house and old friends.'; } }
     const n = anxious ? 1 + Math.floor(r() * 2.5) : r() < 0.12 ? 1 : 0;
     for (let k = 0; k < n; k++) {
       const t = new Date(day); t.setHours(r() < 0.6 ? 15 + Math.floor(r() * 7) : 7 + Math.floor(r() * 8), Math.floor(r() * 60));

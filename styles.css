@@ -165,3 +165,6 @@ input[type=datetime-local] { padding-left: 10px; padding-right: 6px; font-size: 
 .pdf-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: calc(env(safe-area-inset-top) + 8px) 14px 8px; border-bottom: 1px solid var(--border); }
 .pdf-view iframe { flex: 1; width: 100%; border: 0; background: #fff; }
 .alc-box > .chip { justify-self: start; }
+.conn-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 12px; } .conn-list li { display: grid; gap: 2px; line-height: 1.45; }
+.gh { width: 100%; border-collapse: collapse; font-size: .92rem; } .gh th, .gh td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--border); } .gh th:not(:first-child), .gh td:not(:first-child) { text-align: right; }
+details.card summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }

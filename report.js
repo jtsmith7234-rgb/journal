@@ -6,6 +6,7 @@ import { buildModel, compare, lag, coping, factorDefs } from './anxinsights.js';
 import { mealsOf, migrateFactor } from './anxiety.js';
 import { collectData } from './backup.js';
 import { dreamMeta } from './entry.js';
+import { analyze, coverageLine, rangeFor, sleepSummaryLines, noticeLines, strengthWord, fmtVal } from './connections.js';
 
 export const DATA_BEGIN = '%JOURNAL-DATA-BEGIN\n', DATA_END = '\n%JOURNAL-DATA-END';
 const accent = () => { try { return JTheme.palette(JTheme.load(), 'light').accentText; } catch (e) { return '#0f766e'; } };
@@ -200,33 +201,7 @@ export async function exportMonthlyReport(month) {
   if (checkins.length) { const names = ['12-3am', '3-6am', '6-9am', '9am-12', '12-3pm', '3-6pm', '6-9pm', '9pm-12'], b = Array(8).fill(0); checkins.forEach(c => b[Math.floor(new Date(c.timestamp).getHours() / 3)]++);
     doc.h3('When anxiety check-ins happen'); hbars(doc, names.map((l, i) => ({ label: l, frac: b[i] / Math.max(...b, 1), text: String(b[i]), color: '#e08a6a' }))); }
 
-  /* --- Connections --- */
-  doc.h2('Connections and correlations');
-  doc.para('How mood, anxiety and daily factors moved together this month. A correlation (r) runs from -1 to +1; it describes a pattern, not a cause. Patterns to explore, not proven causes.', { size: 9, color: '#555555' });
-  const defs = factorDefs(), rows = [];
-  const pair = (an, bn, xs, ys, text) => { const X = [], Y = []; xs.forEach((x, i) => { if (x != null && ys[i] != null) { X.push(x); Y.push(ys[i]); } }); const r = pearson(X, Y); if (r !== null) rows.push({ an, bn, r, n: X.length, text: text(r) }); };
-  const mood = days.map(d => d.mood), anx = days.map(d => d.tracked ? (d.anx ?? 0) : null);
-  const next = a => a.slice(1).concat([null]);
-  pair('Mood', 'Peak anxiety', mood, anx, r => `On days mood was higher, anxiety tended to be ${r > 0 ? 'higher' : 'lower'}.`);
-  pair('Anxiety today', 'Mood tomorrow', anx, next(mood), r => `Higher-anxiety days were followed by ${r > 0 ? 'higher' : 'lower'} mood the next day.`);
-  pair('Mood today', 'Anxiety tomorrow', mood, next(anx), r => `Higher-mood days were followed by ${r > 0 ? 'higher' : 'lower'} anxiety the next day.`);
-  for (const def of defs) {
-    const fx = days.map(d => d.f ? def.get(d.f) ?? null : null), subj = def.kind === 'bool' ? (def.alt ? `Days you ${def.label}` : `Days with ${def.label}`) : `Days with higher ${def.label}`;
-    const cap = def.label[0].toUpperCase() + def.label.slice(1);
-    pair(cap, 'Mood', fx, mood, r => `${subj} tended to have ${r > 0 ? 'higher' : 'lower'} mood.`);
-    pair(cap, 'Peak anxiety', fx, anx, r => `${subj} tended to have ${r > 0 ? 'higher' : 'lower'} anxiety.`);
-    pair(cap + ' (yesterday)', 'Anxiety today', fx, next(anx).map((_, i) => anx[i + 1] ?? null), r => `${subj} tended to be followed by ${r > 0 ? 'higher' : 'lower'} anxiety the next day.`);
-  }
-  rows.sort((a, b) => Math.abs(b.r) - Math.abs(a.r));
-  const strong = rows.filter(r => Math.abs(r.r) >= .3).slice(0, 6);
-  if (!rows.length) doc.para(`Not enough overlapping days yet. At least 7 days with both values are needed for each comparison. This month has ${model.tracked.length} tracked days.`, { size: 10 });
-  else {
-    doc.h3('Standouts');
-    if (strong.length) strong.forEach(r => doc.bullet(`${r.text} (${strength(r.r)} link, r = ${r.r.toFixed(2)}, ${r.n} days)`)); else doc.bullet('No link reached a weak-to-moderate strength this month (|r| of 0.3 or more).');
-    doc.h3('All comparisons');
-    doc.table(['Compared', 'With', 'r', 'Days', 'Reading'], rows.slice(0, 22).map(r => [r.an, r.bn, (r.r > 0 ? '+' : '') + r.r.toFixed(2), r.n, `${strength(r.r)} ${r.r > 0 ? 'positive' : 'negative'}`]),
-      [{ w: .27 }, { w: .24 }, { w: .1, a: 'r' }, { w: .1, a: 'r' }, { w: .29 }], 8.5);
-  }
+  renderConnections(doc, await analyze(days[0].k, days[days.length - 1].k, all));
 
   /* --- Anxiety days vs calm days --- */
   if (db.anxietyOn()) {
@@ -251,18 +226,74 @@ export async function exportMonthlyReport(month) {
   deliverFile(`journal-report-${month}.pdf`, await doc.build(), 'application/pdf', 'Summary, charts, correlations and every entry for the month.');
 }
 
-/** Month picker -> builds the report. Used from Insights and Settings. */
+
+/** Shared "connections across everything" section. */
+function renderConnections(doc, res) {
+  doc.h2('Connections across everything');
+  doc.para('Every logged item was compared with every other: mood, anxiety, sleep, sleep quality, dreams and nightmares, caffeine, alcohol, exercise, work and home stress, meals, tags, custom factors and how much you wrote. Same-day links and "yesterday to today" links are both checked. A link is only listed when there are at least 8 overlapping days and it is clearly stronger than chance (|r| of 0.3 or more). With so many comparisons, a few can still be coincidence. These are patterns to explore, not proven causes.', { size: 9, color: '#555555' });
+  const cl = coverageLine(res);
+  doc.para(`Analyzed ${res.list.length} days with data. Enough data to compare: ${cl.have.join(', ') || 'nothing yet'}.` + (cl.few.length ? ` Needs more days: ${cl.few.join(', ')}.` : ''), { size: 9, color: '#555555' });
+  const sl = sleepSummaryLines(res); if (sl.length) { doc.h3('Sleep and dreams at a glance'); sl.forEach(s => doc.bullet(s)); }
+  const nl = noticeLines(res); if (nl.length) { doc.h3('Trends and rhythms'); nl.forEach(s => doc.bullet(s)); }
+  if (!res.found.length) { doc.h3('Connections'); doc.para('No clear connections yet. Keep logging factors, sleep and dreams on the same days. Patterns start to appear after about 2 to 3 weeks of consistent entries.', { size: 10 }); }
+  else {
+    doc.h3('Standouts');
+    const top = res.found.slice(0, 8); top.forEach(f => doc.bullet(`${f.text} (${strengthWord(f.r)} ${f.r > 0 ? 'positive' : 'negative'} link, r = ${f.r.toFixed(2)}, ${f.n} days)`));
+    Object.entries(res.themes).forEach(([name, fs]) => { const rest = fs.filter(f => !top.includes(f)).slice(0, 5); if (!rest.length) return; doc.h3(name); rest.forEach(f => doc.bullet(`${f.text} (r = ${f.r.toFixed(2)}, ${f.n} days)`, { size: 9.5 })); });
+    doc.h3('Strongest links table');
+    doc.table(['If / when', 'Then', 'r', 'Days', 'Timing'], res.found.slice(0, 20).map(f => [f.X.label[0].toUpperCase() + f.X.label.slice(1), f.Y.label, (f.r > 0 ? '+' : '') + f.r.toFixed(2), f.n, f.lag ? 'next day' : 'same day']),
+      [{ w: .32 }, { w: .3 }, { w: .1, a: 'r' }, { w: .1, a: 'r' }, { w: .18 }], 8.5);
+  }
+  if (res.goodHard) {
+    const g = res.goodHard; doc.h3(`Good days vs hard days (${g.good} good, ${g.hard} hard)`);
+    doc.para('Good days: mood 4 or higher. Hard days: mood 2.5 or lower. Only the biggest differences are shown.', { size: 9, color: '#555555' });
+    doc.table(['What was logged', 'Good days', 'Hard days'], g.rows.map(r => [r.v.label[0].toUpperCase() + r.v.label.slice(1), fmtVal(r.v, r.g), fmtVal(r.v, r.h)]), [{ w: .5 }, { w: .25, a: 'r' }, { w: .25, a: 'r' }], 9);
+  }
+}
+
+/** Longer-range report: last 30/90/180 days or all time. No full log (use the backup PDF for that). */
+export async function exportConnectionsReport(kind) {
+  toast('Building report…');
+  const { from, to } = rangeFor(kind), all = await db.loadAll(), res = await analyze(from, to, all);
+  const title = { 30: 'Last 30 days', 90: 'Last 90 days', 180: 'Last 6 months', all: 'All time' }[kind];
+  const doc = new Pdf('Journal - Connections report - ' + title, accent());
+  doc.h1('Connections Report'); doc.para(title + (res.list.length ? ` (${dlong(res.list[0].key)} to ${dlong(res.list[res.list.length - 1].key)})` : ''), { size: 13, font: 'b', color: '#222222', gap: 2 });
+  doc.para(`Created ${new Date().toLocaleDateString('en-US')} on your device. Private: nothing was uploaded anywhere.`, { size: 8.5, color: '#666666' });
+  if (!res.list.length) { doc.para('There is no data recorded for this period.', { size: 11 }); deliverFile(`journal-connections-${kind}.pdf`, await doc.build(), 'application/pdf'); return; }
+  const M = res.M, moods = M.entries.map(e => e.mood), lv = M.checkins.map(c => c.level);
+  doc.tiles([{ v: res.list.length, l: 'days with data' }, { v: M.entries.length, l: 'entries' }, { v: moods.length ? round1(avg(moods)) : '-', l: 'avg mood (of 5)' }, { v: res.sleep.hrs.length ? round1(avg(res.sleep.hrs)) : '-', l: 'avg sleep (hrs)' }, { v: res.sleep.q.length ? round1(avg(res.sleep.q)) : '-', l: 'avg sleep quality' }, { v: lv.length ? round1(avg(lv)) : '-', l: 'avg anxiety level' }]);
+  renderConnections(doc, res);
+  if (db.anxietyOn()) {
+    const thr = db.setting('anxThreshold', 6), model = buildModel({ entries: M.entries, checkins: M.checkins, factors: M.factors }, thr);
+    if (model.tracked.length >= 14 && model.anxious.length >= 2 && model.calm.length >= 2) {
+      doc.h2('Anxiety days vs calm days');
+      const c = compare(model), fmt = (d, v) => d.kind === 'bool' ? pct(v) : round1(v) + (d.unit ? ' ' + d.unit : '');
+      if (c.factors.length) doc.table(['Factor', 'Anxiety days', 'Calm days'], c.factors.slice(0, 10).map(f => [f.def.alt ? `${f.def.label} (vs ${f.def.alt})` : f.def.label, fmt(f.def, f.a), fmt(f.def, f.c)]), [{ w: .5 }, { w: .25, a: 'r' }, { w: .25, a: 'r' }], 9);
+      if (c.words.length) { doc.h3('Common words'); c.words.slice(0, 6).forEach(t => doc.bullet(`${t.label}: ${pct(t.a)} of anxiety-day entries vs ${pct(t.c)} on calm days`)); }
+    }
+    const cp = coping(M.checkins);
+    if (cp.length) { doc.h3('Coping effectiveness'); doc.table(['What you did', 'Avg drop', 'Times'], cp.map(r => [r.action, (r.drop > 0 ? '-' : r.drop < 0 ? '+' : '') + round1(Math.abs(r.drop)) + ' pts', r.n]), [{ w: .6 }, { w: .22, a: 'r' }, { w: .18, a: 'r' }], 9); }
+  }
+  doc.para('This is a personal tracking summary, not medical advice. Patterns to explore, not proven causes.', { size: 9, font: 'i', color: '#555555' });
+  deliverFile(`journal-connections-${kind}.pdf`, await doc.build(), 'application/pdf', 'Connections between mood, sleep, dreams, anxiety and daily factors.');
+}
+
+/** Report picker -> builds the report. Used from Insights and Settings. */
 export function openMonthlyPicker() {
-  openOverlay('Monthly report', (body, api) => {
+  openOverlay('Reports', (body, api) => {
     const now = new Date(), cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const inp = h('input', { id: 'mr-m', type: 'month', value: cur, max: cur });
+    const per = h('select', { id: 'mr-p' }, [['month', 'One month (with full log)'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['180', 'Last 6 months'], ['all', 'All time']].map(([v, l]) => h('option', { value: v }, l)));
+    const mf = h('div', { class: 'field' }, h('label', { for: 'mr-m' }, 'Month'), inp);
+    per.addEventListener('change', () => { mf.style.display = per.value === 'month' ? '' : 'none'; });
     const btn = h('button', { class: 'btn primary big block', onclick: async () => {
-      if (!inp.value) return; btn.disabled = true; btn.textContent = 'Building…';
-      try { await exportMonthlyReport(inp.value); } catch (e) { toast('Could not build the report: ' + e.message); }
+      btn.disabled = true; btn.textContent = 'Building…';
+      try { if (per.value === 'month') { if (inp.value) await exportMonthlyReport(inp.value); } else await exportConnectionsReport(per.value); }
+      catch (e) { toast('Could not build the report: ' + e.message); }
       btn.disabled = false; btn.textContent = 'Create PDF';
     } }, 'Create PDF');
-    body.append(h('p', { class: 'muted' }, 'A downloadable PDF with a summary, charts, how mood, anxiety and your daily factors connect, and every entry for the month.'),
-      h('div', { class: 'field' }, h('label', { for: 'mr-m' }, 'Month'), inp), btn,
-      h('p', { class: 'muted small' }, 'Built on your phone. Nothing is uploaded. Photos appear as small previews.'));
+    body.append(h('p', { class: 'muted' }, 'A PDF with a summary, charts and how mood, sleep, dreams, anxiety and your daily factors connect. The monthly version also includes every entry.'),
+      h('div', { class: 'field' }, h('label', { for: 'mr-p' }, 'Period'), per), mf, btn,
+      h('p', { class: 'muted small' }, 'Built on your phone. Nothing is uploaded. After it is made you can view it here or save it.'));
   });
 }
