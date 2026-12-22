@@ -5,13 +5,14 @@ import { h, openOverlay, MOODS, dateKey, fromKey, addDays, fmtLong, fmtTime, mon
 import { buildModel, compare, lag, coping, factorDefs } from './anxinsights.js';
 import { mealsOf, migrateFactor } from './anxiety.js';
 import { collectData } from './backup.js';
-import { dreamMeta } from './entry.js';
+import { dreamMeta, titleOf } from './entry.js';
+import { isNote, nightOf, writtenLine, hasDay } from './about.js';
 import { analyze, coverageLine, rangeFor, sleepSummaryLines, noticeLines, strengthWord, fmtVal } from './connections.js';
 
 export const DATA_BEGIN = '%JOURNAL-DATA-BEGIN\n', DATA_END = '\n%JOURNAL-DATA-END';
 const accent = () => { try { return JTheme.palette(JTheme.load(), 'light').accentText; } catch (e) { return '#0f766e'; } };
 const pct = v => Math.round(v * 100) + '%';
-const mname = v => MOODS[Math.max(0, Math.min(4, Math.round(v) - 1))].label;
+const mname = v => v == null ? 'not logged' : MOODS[Math.max(0, Math.min(4, Math.round(v) - 1))].label;
 const dlabel = k => fromKey(k).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const dlong = k => fromKey(k).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 const tlabel = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -24,25 +25,33 @@ function pearson(xs, ys) {
 }
 const strength = r => { const a = Math.abs(r); return a < .2 ? 'little to no' : a < .4 ? 'a weak' : a < .6 ? 'a moderate' : 'a strong'; };
 
-/** One-line summary of a day's factors, e.g. "Sleep 6.5 hrs | Caffeine 3 cups | Work stress 2/3 ..." */
-export function factorLine(f) {
+const v = x => x !== null && x !== undefined;
+/** "Sleep 6.5 hrs  |  Bed 10:45 PM  | ..." */
+export function nightLine(f) {
   if (!f) return '';
-  const p = [], v = x => x !== null && x !== undefined;
-  f = migrateFactor(f);
+  const p = [], ct = t => new Date(`2000-01-01T${t}`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   if (v(f.sleepHrs)) p.push(`Sleep ${f.sleepHrs} hrs`);
-  const clock = t => new Date(`2000-01-01T${t}`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  if (f.night?.bed) p.push(`Bed ${clock(f.night.bed)}`);
-  if (f.night?.wake) p.push(`Up ${clock(f.night.wake)}`);
-  if (v(f.caffeineCups)) p.push(`Caffeine ${f.caffeineCups} cup${f.caffeineCups === 1 ? '' : 's'}`);
-  if (f.caffeineAfter2pm === true) p.push('Caffeine after 2pm');
-  if (v(f.alcohol)) { const nm = { beer: 'beer', wine: 'wine', shots: 'shot', mixed: 'mixed drink', other: 'other' }; const det = f.alcoholDetail ? Object.entries(f.alcoholDetail).filter(([, c]) => c > 0).map(([k, c]) => `${c} ${nm[k] || k}${c > 1 && k !== 'wine' && k !== 'other' ? 's' : ''}`).join(', ') : ''; p.push(`Alcohol ${f.alcohol}${det ? ' (' + det + ')' : ''}${f.alcoholNote ? ' - ' + f.alcoholNote : ''}`); }
-  if (v(f.exercise)) p.push(`Exercise: ${f.exercise}`);
+  if (f.night?.bed) p.push(`Bed ${ct(f.night.bed)}`);
+  if (f.night?.wake) p.push(`Up ${ct(f.night.wake)}`);
+  if (f.night) { const m = dreamMeta(f.night); if (m) p.push(m.replaceAll(' | ', '  |  ')); }
+  return p.join('  |  ');
+}
+/** One-line summary of a day's factors, e.g. "Mood 4/5  |  Caffeine 3 cups  |  Work stress 2/3 ..." */
+export function dayLine(f) {
+  if (!f) return '';
+  const p = []; f = migrateFactor(f);
+  if (v(f.mood)) p.push(`Mood ${f.mood}/5`);
+  if (v(f.energy)) p.push(`Energy ${f.energy}/5`);
   if (v(f.workStress)) p.push(`Work stress ${f.workStress}/3`);
   if (v(f.homeStress)) p.push(`Home stress ${f.homeStress}/3`);
+  if (v(f.alcohol)) { const nm = { beer: 'beer', wine: 'wine', shots: 'shot', mixed: 'mixed drink', other: 'other' }; const det = f.alcoholDetail ? Object.entries(f.alcoholDetail).filter(([, c]) => c > 0).map(([k, c]) => `${c} ${nm[k] || k}${c > 1 && k !== 'wine' && k !== 'other' ? 's' : ''}`).join(', ') : ''; p.push(`Alcohol ${f.alcohol}${det ? ' (' + det + ')' : ''}${f.alcoholNote ? ' - ' + f.alcoholNote : ''}`); }
+  if (v(f.caffeineCups)) p.push(`Caffeine ${f.caffeineCups} cup${f.caffeineCups === 1 ? '' : 's'}`);
+  if (v(f.caffeineAfter2pm)) p.push(f.caffeineAfter2pm ? 'Caffeine after 2pm' : 'No caffeine after 2pm');
+  if (v(f.exercise)) p.push(`Exercise: ${f.exercise}`);
   const m = mealsOf(f); if (m) p.push(m.length ? `Skipped: ${m.join(', ')}` : 'Skipped no meals');
+  if (v(f.lateScreens)) p.push(f.lateScreens ? 'Late screens' : 'No late screens');
+  if (v(f.anxiety) && db.anxietyOn()) p.push(`Anxiety ${f.anxiety}/10`);
   db.setting('customFactors', []).forEach(c => { const x = (f.custom || {})[c.id]; if (v(x)) p.push(`${c.name}: ${x === true ? 'yes' : x === false ? 'no' : x}`); });
-  if (v(f.mood)) p.push(`Mood ${f.mood}/5`);
-  if (f.night) { const m = dreamMeta(f.night); if (m) p.push(m); }
   return p.join('  |  ');
 }
 
@@ -55,19 +64,22 @@ async function loadThumbs(doc, entries, cache) {
 }
 function renderDay(doc, k, es, cs, f, cache) {
   doc.ensure(90); doc.y += 8;
-  const moods = f && f.mood != null ? [f.mood] : es.map(e => e.mood), peak = cs.length ? Math.max(...cs.map(c => c.level)) : null;
+  const moods = f && f.mood != null ? [f.mood] : es.map(e => e.mood).filter(v), peaks = [...cs.map(c => c.level), f?.anxiety].filter(v), peak = peaks.length ? Math.max(...peaks) : null;
   doc.rect(M, doc.y, PW - 2 * M, 22, '#eef3f2');
   doc.textAt(M + 8, doc.y + 15, dlong(k), { size: 11, font: 'b', color: '#111111' });
   const right = [moods.length ? `Mood ${round1(avg(moods))}/5` : '', peak !== null ? `Peak anxiety ${peak}/10` : ''].filter(Boolean).join('   ');
   doc.textAt(PW - M - 8, doc.y + 15, right, { size: 9, color: '#444444', align: 'r' });
   doc.y += 24;
-  const fl = factorLine(f); if (fl) doc.para('Factors: ' + fl, { size: 8.5, color: '#555555', gap: 4, x: M + 4, width: PW - 2 * M - 8 });
+  const o = { size: 8.5, color: '#555555', gap: 4, x: M + 4, width: PW - 2 * M - 8 }, nl = nightLine(f), fl = dayLine(f);
+  if (nl) doc.para('Night before: ' + nl, o);
+  if (f?.night?.text) doc.para('Dream: ' + f.night.text, { ...o, font: 'i', size: 9.5 });
+  if (fl) doc.para('Day factors: ' + fl, o);
   es.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach(e => {
     doc.ensure(50);
-    doc.para(`${tlabel(e.createdAt)}   Mood: ${mname(e.mood)} (${e.mood}/5)${e.favorite ? '   * Favorite' : ''}`, { size: 8.5, color: '#666666', gap: 1, x: M + 4 });
+    doc.para([(isNote(e) ? 'Note, ' : '') + tlabel(e.createdAt), e.mood ? `Mood: ${mname(e.mood)} (${e.mood}/5)` : '', writtenLine(e) || '', e.favorite ? '* Favorite' : ''].filter(Boolean).join('   '), { size: 8.5, color: '#666666', gap: 1, x: M + 4 });
     if (e.title) doc.para(e.title, { size: 11.5, font: 'b', gap: 2, x: M + 4, width: PW - 2 * M - 8 });
     if (e.text && e.text.trim() !== e.title) doc.para(e.text, { size: 10, gap: 3, x: M + 4, width: PW - 2 * M - 8 });
-    if (e.dream) { doc.para('Dreams & sleep' + (dreamMeta(e.dream) ? ' (' + dreamMeta(e.dream) + ')' : ''), { size: 9, font: 'b', color: '#555555', gap: 1, x: M + 4 }); if (e.dream.text) doc.para(e.dream.text, { size: 9.5, font: 'i', gap: 3, x: M + 4, width: PW - 2 * M - 8 }); }
+    if (e.dream && !f?.night?.own) { doc.para('Dreams & sleep' + (dreamMeta(e.dream) ? ' (' + dreamMeta(e.dream) + ')' : ''), { size: 9, font: 'b', color: '#555555', gap: 1, x: M + 4 }); if (e.dream.text) doc.para(e.dream.text, { size: 9.5, font: 'i', gap: 3, x: M + 4, width: PW - 2 * M - 8 }); }
     if ((e.tags || []).length) doc.para(e.tags.map(t => '#' + t).join('  '), { size: 8.5, color: doc.accent, gap: 3, x: M + 4 });
     doc.imageRow((e.photos || []).slice(0, 4).map(id => cache.get(id)).filter(Boolean));
     if ((e.photos || []).length > 4) doc.para(`(+${e.photos.length - 4} more photos, stored in the app)`, { size: 8, color: '#777777', x: M + 4 });
@@ -85,7 +97,7 @@ async function renderLog(doc, days, cache) {
 }
 /** One mood per day: the Quick Log tap if there is one, else the average of that day's entries. */
 function dayMoods(entries, factors) {
-  return groupByDay(entries, [], factors).map(d => d.f?.mood ?? (d.es.length ? avg(d.es.map(e => e.mood)) : null)).filter(m => m != null);
+  return groupByDay(entries, [], factors).map(d => d.f?.mood ?? avg(d.es.map(e => e.mood).filter(v))).filter(m => m != null);
 }
 function groupByDay(entries, checkins, factors) {
   const m = new Map(), get = k => m.get(k) || m.set(k, { k, es: [], cs: [], f: null }).get(k);
@@ -157,7 +169,7 @@ export async function exportMonthlyReport(month) {
   const doc = new Pdf('Journal - Monthly insight report - ' + monthLabel(month), accent());
   const byDay = groupByDay(entries, checkins, factors), dayMap = new Map(byDay.map(d => [d.k, d]));
   const days = []; for (let d = 1; d <= dim; d++) { const k = `${month}-${String(d).padStart(2, '0')}`; if (k > todayK) break;
-    const x = dayMap.get(k) || { k, es: [], cs: [], f: null }; days.push({ ...x, mood: x.f?.mood ?? (x.es.length ? avg(x.es.map(e => e.mood)) : null), anx: x.cs.length ? Math.max(...x.cs.map(c => c.level)) : null, tracked: !!(x.es.length || x.cs.length || x.f) }); }
+    const x = dayMap.get(k) || { k, es: [], cs: [], f: null }; days.push({ ...x, mood: x.f?.mood ?? avg(x.es.map(e => e.mood).filter(v)), anx: x.cs.length || v(x.f?.anxiety) ? Math.max(...x.cs.map(c => c.level), x.f?.anxiety ?? 0) : null, tracked: !!(x.es.length || x.cs.length || x.f) }); }
   const model = buildModel({ entries, checkins, factors }, thr);
 
   doc.h1('Monthly Insight Report'); doc.para(monthLabel(month), { size: 15, font: 'b', color: '#222222', gap: 2 });
@@ -178,7 +190,7 @@ export async function exportMonthlyReport(month) {
     const dm = days.filter(d => d.mood !== null).sort((x, y) => y.mood - x.mood);
     if (dm.length > 1) S.push(`Best day: ${dlabel(dm[0].k)} (mood ${round1(dm[0].mood)}). Toughest day: ${dlabel(dm[dm.length - 1].k)} (mood ${round1(dm[dm.length - 1].mood)}).`);
     const tg = new Map(); entries.forEach(e => (e.tags || []).forEach(t => (tg.get(t) || tg.set(t, []).get(t)).push(e.mood)));
-    const top = [...tg.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 4); if (top.length) S.push('Most-used tags: ' + top.map(([t, v]) => `#${t} (${v.length}x, avg mood ${round1(avg(v))})`).join(', ') + '.');
+    const top = [...tg.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 4); if (top.length) S.push('Most-used tags: ' + top.map(([t, v]) => `#${t} (${v.length}x${v.some(x => x != null) ? `, avg mood ${round1(avg(v.filter(x => x != null)))}` : ''})`).join(', ') + '.');
   }
   if (checkins.length) {
     const pk = checkins.reduce((a, c) => c.level > a.level ? c : a);
@@ -190,7 +202,7 @@ export async function exportMonthlyReport(month) {
     const cp = coping(checkins).filter(r => r.drop > 0); if (cp.length) S.push(`What helped most: ${cp[0].action} (average drop of ${round1(cp[0].drop)} points over ${cp[0].n} use${cp[0].n > 1 ? 's' : ''}).`);
   } else if (db.anxietyOn()) S.push('No anxiety check-ins were logged this month.');
   // one night per day: Quick Log taps override the entry's dream section
-  const nights = days.map(d => { const n = Object.assign({}, ...d.es.map(e => e.dream).filter(Boolean), d.f?.night || {}); return Object.keys(n).length ? { ...n, mood: d.mood } : null; }).filter(Boolean);
+  const nights = days.map(d => { const n = nightOf(d.f, d.es); return n ? { ...n, mood: d.mood } : null; }).filter(Boolean);
   if (nights.length) {
     const dq = nights.map(n => n.quality).filter(x => x != null), nm = nights.filter(n => n.type === 'nightmare').length, wk = nights.filter(n => n.text).length;
     S.push(`Dreams and sleep were noted on ${nights.length} ${nights.length === 1 ? 'day' : 'days'}${wk ? ` (${wk} with a dream written down)` : ''}${dq.length ? `; average sleep quality ${round1(avg(dq))}/5` : ''}${nm ? `; ${nm} nightmare${nm > 1 ? 's' : ''}` : ''}.`);
@@ -198,8 +210,8 @@ export async function exportMonthlyReport(month) {
     if (lo.length >= 2 && hi.length >= 2) S.push(`Mood averaged ${round1(avg(lo))}/5 on days with poor sleep (1-2) vs ${round1(avg(hi))}/5 on days with good sleep (4-5).`);
   }
   const fAvg = (key) => { const v = factors.map(f => f[key]).filter(x => x != null); return v.length ? round1(avg(v)) : null; };
-  const fb = [['sleepHrs', 'sleep', 'hrs'], ['caffeineCups', 'caffeine', 'cups'], ['workStress', 'work stress', '/3'], ['homeStress', 'home stress', '/3']].map(([k, l, u]) => { const a = fAvg(k); return a === null ? null : `${l} ${a}${u === '/3' ? '/3' : ' ' + u}`; }).filter(Boolean);
-  if (factors.length) S.push(`Daily factors were logged on ${factors.length} days. Averages: ${fb.join(', ')}.`);
+  const fb = [['sleepHrs', 'sleep', 'hrs'], ['caffeineCups', 'caffeine', 'cups'], ['workStress', 'work stress', '/3'], ['homeStress', 'home stress', '/3'], ['energy', 'energy', '/5']].map(([k, l, u]) => { const a = fAvg(k); return a === null ? null : `${l} ${a}${u[0] === '/' ? u : ' ' + u}`; }).filter(Boolean);
+  if (factors.length) S.push(`Sleep or day factors were logged on ${factors.length} days (${factors.filter(hasDay).length} with day factors).${fb.length ? ` Averages: ${fb.join(', ')}.` : ''}`);
   S.forEach(s => doc.bullet(s));
 
   /* --- Charts --- */

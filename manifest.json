@@ -16,6 +16,7 @@
   ],
   "shortcuts": [
     { "name": "Quick Log", "short_name": "Quick Log", "url": "./?action=quicklog", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Note right now", "short_name": "Now", "url": "./?action=now", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
     { "name": "New entry", "short_name": "New", "url": "./?action=new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
     { "name": "Anxiety check-in", "short_name": "Check-in", "url": "./?action=anxiety", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
     { "name": "Search", "short_name": "Search", "url": "./?action=search", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] }

@@ -4,6 +4,7 @@
 import { dateKey, fromKey, addDays, avg, round1 } from './util.js';
 import * as db from './db.js';
 import { MEALS, mealsOf, migrateFactor } from './anxiety.js';
+import { hasDay, nightOf } from './about.js';
 
 const num = v => (v == null || v === '' || Number.isNaN(+v)) ? null : +v;
 const WAKE = { none: 0, once: 1, several: 2 };
@@ -27,6 +28,7 @@ function catalogue(tagList, custom) {
     { key: 'exercise', label: 'exercise', kind: 'bin', group: 'behavior', on: 'you exercised', off: 'you did not exercise', get: d => d.exercise },
     { key: 'work', label: 'work stress', kind: 'num', group: 'behavior', unit: '/3', get: d => d.work },
     { key: 'home', label: 'stress at home', kind: 'num', group: 'behavior', unit: '/3', get: d => d.home },
+    { key: 'screens', label: 'late screens', kind: 'bin', group: 'behavior', on: 'you had late screens', off: 'you had no late screens', get: d => d.screens },
     ...MEALS.map(m => ({ key: 'skip-' + m, label: 'skipped ' + m, kind: 'bin', group: 'behavior', fam: 'meals', on: `you skipped ${m}`, off: `you ate ${m}`, get: d => d['skip-' + m] })),
     ...custom.map(c => ({ key: 'c:' + c.id, label: c.name, kind: c.type === 'yesno' ? 'bin' : 'num', group: 'behavior', on: `“${c.name}” was yes`, off: `“${c.name}” was no`, unit: '', get: d => d['c:' + c.id] })),
     ...tagList.map(t => ({ key: 't:' + t, label: '#' + t, kind: 'bin', group: 'behavior', fam: 'tags', on: `you wrote about #${t}`, off: `you did not tag #${t}`, get: d => d['t:' + t] })),
@@ -37,6 +39,8 @@ function catalogue(tagList, custom) {
     { key: 'nightmare', label: 'nightmares', kind: 'bin', group: 'sleep', on: 'you had a nightmare', off: 'no nightmare', get: d => d.nightmare },
     { key: 'badDream', label: 'upsetting dreams', kind: 'bin', group: 'sleep', on: 'your dream was upsetting', off: 'your dream was not upsetting', get: d => d.badDream },
     { key: 'recall', label: 'remembering a dream', kind: 'bin', group: 'sleep', on: 'you remembered a dream', off: 'you did not recall a dream', get: d => d.recall },
+    { key: 'wakeEnergy', label: 'morning energy', kind: 'num', group: 'sleep', unit: '/5', get: d => d.wakeEnergy },
+    { key: 'energy', label: 'energy', kind: 'num', group: 'outcome', unit: '/5', get: d => d.energy },
     { key: 'mood', label: 'mood', kind: 'num', group: 'outcome', unit: '/5', get: d => d.mood },
     { key: 'anx', label: 'anxiety (daily peak)', kind: 'num', group: 'outcome', unit: '/10', get: d => d.anx },
   ];
@@ -57,19 +61,13 @@ export async function buildDays(from, to, all) {
   });
   checkins.forEach(c => { const d = D(c.dateKey); d.has = true; d.anxPeak = Math.max(d.anxPeak ?? 0, c.level); });
   factors.forEach(f => { const d = D(f.dateKey); d.has = true; d.f = f; });
+  const ratedFrom = all.factors.filter(f => f.anxiety != null).map(f => f.dateKey).sort()[0] || '9999';
   const tagDays = new Map();
   for (const d of map.values()) {
     const dow = fromKey(d.key).getDay(); d.dow = dow; d.weekend = (dow === 0 || dow === 6) ? 1 : 0;
     if (d.es) {
-      d.mood = avg(d.es.map(e => e.mood));
+      d.mood = avg(d.es.map(e => e.mood).filter(x => x != null));
       d.words = d.es.reduce((n, e) => n + ((e.text || '').trim() ? (e.text || '').trim().split(/\s+/).length : 0), 0);
-      const dr = d.es.map(e => e.dream).filter(Boolean);
-      if (dr.length) {
-        const q = dr.map(x => num(x.quality)).filter(x => x != null); if (q.length) d.sleepQ = avg(q);
-        const w = dr.map(x => WAKE[x.wakings]).filter(x => x != null); if (w.length) d.wakings = Math.max(...w);
-        const types = dr.map(x => x.type).filter(Boolean);
-        if (types.length || dr.some(x => x.text)) { d.nightmare = types.includes('nightmare') ? 1 : 0; d.badDream = (types.includes('nightmare') || types.includes('bad')) ? 1 : 0; d.recall = (types.some(t => t !== 'none') || dr.some(x => x.text)) ? 1 : 0; }
-      }
       d.es.forEach(e => (e.tags || []).forEach(t => { if (!tagDays.has(t)) tagDays.set(t, new Set()); tagDays.get(t).add(d.key); }));
     }
     const f = d.f;
@@ -79,15 +77,21 @@ export async function buildDays(from, to, all) {
       d.work = num(f.workStress) ?? undefined; d.home = num(f.homeStress) ?? undefined;
       const ml = mealsOf(f); if (ml) MEALS.forEach(m => { d['skip-' + m] = ml.includes(m) ? 1 : 0; });
       if (f.mood != null) d.mood = f.mood;
-      const n = f.night;
-      if (n) {
-        if (num(n.quality) != null) d.sleepQ = num(n.quality);
-        if (WAKE[n.wakings] != null) d.wakings = WAKE[n.wakings];
-        if (n.type) { d.nightmare = n.type === 'nightmare' ? 1 : 0; d.badDream = (n.type === 'nightmare' || n.type === 'bad') ? 1 : 0; d.recall = n.type !== 'none' ? 1 : 0; }
-      }
+      d.energy = num(f.energy) ?? undefined; d.screens = f.lateScreens == null ? undefined : (f.lateScreens ? 1 : 0);
       custom.forEach(c => { const v = (f.custom || {})[c.id]; if (v != null) d['c:' + c.id] = c.type === 'yesno' ? (v ? 1 : 0) : num(v) ?? undefined; });
     }
-    d.anx = d.anxPeak != null ? d.anxPeak : (anxOn && (d.es || d.f) ? 0 : undefined);
+    // last night's sleep, filed under the morning you woke up
+    const n = nightOf(f, d.es);
+    if (n) {
+      if (num(n.quality) != null) d.sleepQ = num(n.quality);
+      if (WAKE[n.wakings] != null) d.wakings = WAKE[n.wakings];
+      if (num(n.energy) != null) d.wakeEnergy = num(n.energy);
+      if (n.type || n.text) { d.nightmare = n.type === 'nightmare' ? 1 : 0; d.badDream = (n.type === 'nightmare' || n.type === 'bad') ? 1 : 0; d.recall = (n.text || n.type !== 'none') ? 1 : 0; }
+    }
+    if (num(f?.anxiety) != null) d.anxPeak = Math.max(d.anxPeak ?? 0, num(f.anxiety));
+    // Before the daily anxiety rating existed, a logged day without a check-in counted as calm.
+    // Once you use the rating, a day without one stays "not logged".
+    d.anx = d.anxPeak != null ? d.anxPeak : (anxOn && (d.es || hasDay(f)) && d.key < ratedFrom ? 0 : undefined);
   }
   // tags: only those used on >= 4 days (and absent on >= 4 days among days with entries)
   const withEntries = [...map.values()].filter(d => d.es);
@@ -115,14 +119,15 @@ function sentence(X, Y, rows, lag) {
     const xs = rows.map(r => r.x), m = median(xs), mn = Math.min(...xs);
     const cut = m === mn ? m + 1e-9 : m;
     hi = rows.filter(r => r.x >= cut); lo = rows.filter(r => r.x < cut);
-    hiTxt = `your ${X.label} was ${fmtVal(X, round1(cut))} or more`; loTxt = `it was lower`;
+    hiTxt = m === mn ? `your ${X.label} was more than ${fmtVal(X, round1(m))}` : `your ${X.label} was ${fmtVal(X, round1(cut))} or more`; loTxt = `it was lower`;
   }
   if (hi.length < 2 || lo.length < 2) return null;
   const a = avg(hi.map(r => r.y)), b = avg(lo.map(r => r.y));
   const tail = Y.kind === 'bin'
-    ? `${Y.on} on ${Math.round(a * 100)}% of those days vs ${Math.round(b * 100)}% otherwise`
+    ? `${Y.on} ${Math.round(a * 100)}% of the time vs ${Math.round(b * 100)}% otherwise`
     : `${lbl(Y)} averaged ${fmtVal(Y, a)} vs ${fmtVal(Y, b)} ${X.kind === 'bin' ? '(' + loTxt + ')' : 'on the other days'}`;
-  return { text: (lag ? 'The day after ' + hiTxt : 'On days when ' + hiTxt) + ', ' + tail + '.', a, b, hi: hi.length, lo: lo.length };
+  const when = lag ? (Y.group === 'sleep' ? 'The night after ' : 'The day after ') : X.group === 'sleep' ? 'After nights when ' : 'On days when ';
+  return { text: when + hiTxt + ', ' + tail + '.', a, b, hi: hi.length, lo: lo.length };
 }
 
 const tCrit = df => 1.96 + 5 / df;
@@ -155,9 +160,9 @@ export async function analyze(from, to, all) {
     const pairs = []; list.forEach(d => { const x = X.get(d), y = Y.get(d); if (x != null && y != null) pairs.push({ x, y }); });
     consider(X, Y, pairs, false);
   }
-  // yesterday -> today
-  const A = usable.filter(v => (v.group === 'behavior' || v.key === 'mood' || v.key === 'anx'));
-  const B = usable.filter(v => v.group === 'sleep' || v.key === 'mood' || v.key === 'anx');
+  // previous day (and evening) -> that night's sleep, and the next day
+  const A = usable.filter(v => (v.group === 'behavior' || v.group === 'outcome'));
+  const B = usable.filter(v => v.group === 'sleep' || v.group === 'outcome');
   for (const X of A) for (const Y of B) {
     if (X.key === Y.key || (X.key === 'mood' && Y.key === 'anx') || (X.key === 'anx' && Y.key === 'mood')) { if (X.key === Y.key) continue; }
     const pairs = []; list.forEach(d => { const nx = byKey.get(dateKey(addDays(fromKey(d.key), 1))); if (!nx) return; const x = X.get(d), y = Y.get(nx); if (x != null && y != null) pairs.push({ x, y }); });

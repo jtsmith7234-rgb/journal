@@ -3,7 +3,8 @@
 import { h, dateKey, fromKey, addDays, fmtDay, fmtTime, avg, round1, clear, toast, saveFile, openOverlay, moodEl, fmtLong } from './util.js';
 import * as db from './db.js';
 import { openFactors, openCheckin, MEALS, mealsOf } from './anxiety.js';
-import { openEntryDetail, titleOf } from './entry.js';
+import { hasDay, has, targetDay, possessive } from './about.js';
+import { openDay } from './day.js';
 
 const MIN_DAYS = 14;
 const num = v => (v == null || v === '' || Number.isNaN(+v)) ? undefined : +v;
@@ -19,6 +20,8 @@ export function factorDefs() {
     { key: 'exercise', label: 'any exercise', kind: 'bool', get: f => f.exercise == null ? undefined : bool(f.exercise !== 'none') },
     { key: 'workStress', label: 'work stress', unit: '/3', kind: 'num', get: f => num(f.workStress) },
     { key: 'homeStress', label: 'stress at home/family', unit: '/3', kind: 'num', get: f => num(f.homeStress) },
+    { key: 'energy', label: 'energy', unit: '/5', kind: 'num', get: f => num(f.energy) },
+    { key: 'lateScreens', label: 'late screens', kind: 'bool', get: f => bool(f.lateScreens) },
     ...MEALS.map(m => ({ key: 'skipped-' + m, label: 'skipped ' + m, alt: 'ate ' + m, kind: 'bool', get: f => { const v = mealsOf(f); return v == null ? undefined : bool(v.includes(m)); } }))
   ];
   db.setting('customFactors', []).forEach(c => d.push({ key: 'c:' + c.id, label: c.name, unit: c.type === 'yesno' ? '' : '', kind: c.type === 'yesno' ? 'bool' : 'num',
@@ -31,10 +34,11 @@ export function buildModel({ entries, checkins, factors }, threshold) {
   const days = new Map();
   const D = k => { if (!days.has(k)) days.set(k, { key: k, peak: 0, checkins: [], entries: [], factors: null, tracked: false }); return days.get(k); };
   checkins.forEach(c => { const d = D(c.dateKey); d.checkins.push(c); d.peak = Math.max(d.peak, c.level); d.tracked = true; });
-  factors.forEach(f => { const d = D(f.dateKey); d.factors = f; d.tracked = true; });
+  const ratedFrom = factors.filter(f => has(f.anxiety)).map(f => f.dateKey).sort()[0] || '9999';
+  factors.forEach(f => { const d = D(f.dateKey); d.factors = f; if (has(f.anxiety)) { d.rated = true; d.tracked = true; d.peak = Math.max(d.peak, f.anxiety); } else if (hasDay(f) && f.dateKey < ratedFrom) d.tracked = true; });
   entries.forEach(e => D(e.dateKey).entries.push(e));
   const list = [...days.values()].sort((a, b) => a.key.localeCompare(b.key));
-  list.forEach(d => { d.anxious = d.checkins.length > 0 && d.peak >= threshold; });
+  list.forEach(d => { d.anxious = (d.checkins.length > 0 || !!d.rated) && d.peak >= threshold; });
   const tracked = list.filter(d => d.tracked);
   return { days, list, tracked, anxious: tracked.filter(d => d.anxious), calm: tracked.filter(d => !d.anxious), threshold };
 }
@@ -107,22 +111,22 @@ const note = () => h('p', { class: 'muted small' }, 'Patterns to explore, not pr
 export async function renderAnxiety(container) {
   clear(container);
   const threshold = db.setting('anxThreshold', 6);
-  const data = await db.loadAll();
+  const data = await db.loadAll(), target = await targetDay(data);
   const m = buildModel(data, threshold);
   const checkins = data.checkins;
 
   container.append(h('div', { class: 'card disclaimer', role: 'note' }, h('strong', {}, 'Personal tracking tool, not medical advice. '), 'Patterns to explore, not proven causes. All calculations happen on this device.'));
   container.append(h('div', { class: 'row gap wrap' },
     h('button', { class: 'btn', onclick: () => openCheckin({ onSaved: () => renderAnxiety(container) }) }, '+ Check-in'),
-    h('button', { class: 'btn', onclick: () => openFactors(dateKey(), () => renderAnxiety(container)) }, 'Today’s factors'),
+    h('button', { class: 'btn', onclick: () => openFactors(target, () => renderAnxiety(container)) }, possessive(target, 'factors')),
     h('button', { class: 'btn', onclick: () => openDoctorSummary(data, m) }, 'Doctor summary')));
 
   // threshold + list
   const thr = h('input', { id: 'thr', type: 'number', min: 0, max: 10, value: threshold, class: 'narrow', onchange: async e => { await db.setSetting('anxThreshold', Math.max(0, Math.min(10, +e.target.value || 0))); renderAnxiety(container); } });
-  const high = m.list.filter(d => d.checkins.length && d.peak >= threshold).reverse();
+  const high = m.list.filter(d => (d.checkins.length || d.rated) && d.peak >= threshold).reverse();
   container.append(h('section', { class: 'card' }, h('h3', {}, 'Days with anxiety ≥ threshold'),
     h('div', { class: 'row gap center-y' }, h('label', { for: 'thr' }, 'Threshold (0–10)'), thr),
-    high.length ? high.slice(0, 40).map(d => h('button', { class: 'row-btn', onclick: () => openDay(d.key) }, h('span', {}, fmtDay(fromKey(d.key))), h('span', { class: 'badge' }, 'Peak ' + d.peak), h('span', { class: 'muted' }, d.checkins.length + ' check-in' + (d.checkins.length > 1 ? 's' : ''))))
+    high.length ? high.slice(0, 40).map(d => h('button', { class: 'row-btn', onclick: () => openDay(d.key) }, h('span', {}, fmtDay(fromKey(d.key))), h('span', { class: 'badge' }, 'Peak ' + d.peak), h('span', { class: 'muted' }, d.checkins.length ? d.checkins.length + ' check-in' + (d.checkins.length > 1 ? 's' : '') : 'daily rating')))
       : h('p', { class: 'muted' }, 'No days at or above this level yet.')));
 
   const gate = m.tracked.length < MIN_DAYS || m.anxious.length < 2 || m.calm.length < 2;
@@ -153,10 +157,12 @@ export async function renderAnxiety(container) {
     L.forEach(r => lsec.append(barPair(r.label, `Next-day peak anxiety averaged ${round1(r.a)} ${r.desc[0]} vs ${round1(r.b)} ${r.desc[1]}.`, r.a, r.b, 10, v => round1(v)))); lsec.append(note()); }
   container.append(lsec);
 
-  const cp = coping(checkins);
+  const cp = coping(checkins), said = new Map();
+  checkins.forEach(c => { if (c.helped === 'yes' && c.action) said.set(c.action, (said.get(c.action) || 0) + 1); });
   container.append(h('section', { class: 'card' }, h('h3', {}, 'Coping effectiveness'), h('p', { class: 'muted small' }, 'Average drop in rating (before − after) for each thing you did.'),
     cp.length ? cp.map(r => h('div', { class: 'bar-row' }, h('span', { class: 'bar-name wide' }, r.action), h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill ' + (r.drop >= 0 ? 'c' : 'a'), style: { width: Math.max(2, Math.min(100, Math.abs(r.drop) * 10)) + '%' } })), h('span', { class: 'bar-val' }, (r.drop > 0 ? '−' : r.drop < 0 ? '+' : '') + round1(Math.abs(r.drop)) + ' (n=' + r.n + ')')))
-      : h('p', { class: 'muted' }, 'Record a “rating after” on check-ins to see what brings your level down.')));
+      : h('p', { class: 'muted' }, 'Record a “rating after” on check-ins to see what brings your level down.'),
+    said.size ? h('p', { class: 'small' }, 'You said these helped: ' + [...said.entries()].sort((a, b) => b[1] - a[1]).map(([a, n]) => `${a} (${n})`).join(', ') + '.') : null));
   container.append(weekly(checkins));
 }
 
@@ -188,19 +194,6 @@ function weekly(checkins) {
   svg += '</svg>';
   return h('section', { class: 'card' }, h('h3', {}, 'Weekly frequency & impact'),
     h('div', { html: svg }), h('p', { class: 'muted small' }, 'Bars: number of check-ins per week (up to ' + maxC + '). Line: impact 0–3 from the week’s average level (0: under 3, 1: 3–5, 2: 6–7, 3: 8+).'));
-}
-
-export async function openDay(key) {
-  openOverlay(fmtLong(fromKey(key)), async (body, api) => {
-    async function draw() {
-      clear(body);
-      const [es, cs] = await Promise.all([db.byIndex('entries', 'dateKey', key), db.byIndex('checkins', 'dateKey', key)]);
-      if (!es.length && !cs.length) body.append(h('p', { class: 'muted' }, 'Nothing recorded this day.'));
-      es.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).forEach(e => body.append(h('button', { class: 'card row-card', onclick: () => openEntryDetail(e.id, draw) }, moodEl(e.mood, false), h('div', {}, h('strong', {}, titleOf(e)), h('div', { class: 'muted small' }, fmtTime(e.createdAt))))));
-      if (db.anxietyOn()) cs.sort((a, b) => a.timestamp.localeCompare(b.timestamp)).forEach(c => body.append(h('button', { class: 'card row-card', onclick: () => openCheckin({ existing: c, onSaved: draw }) }, h('span', { class: 'badge' }, 'Anxiety ' + c.level), h('div', {}, h('strong', {}, fmtTime(c.timestamp)), h('div', { class: 'muted small' }, c.situation || '')))));
-    }
-    draw();
-  });
 }
 
 /* ---------- Doctor summary (Markdown) ---------- */

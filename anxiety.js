@@ -2,6 +2,8 @@
 // calming tools and the pinned Anxiety Notes page. Everything is stored locally.
 import { h, uid, dateKey, toLocalInput, toast, openOverlay, confirmBox, clear, debounce } from './util.js';
 import * as db from './db.js';
+import { openQuickLog } from './quicklog.js';
+import { writtenOf } from './about.js';
 
 export const SENSATIONS = ['racing heart', 'tight chest', 'shallow breathing', 'stomach trouble', 'muscle tension', 'dizziness', 'restlessness', 'trouble sleeping', 'other'];
 export const COPING = ['slow breathing', '5-4-3-2-1 grounding', 'walk', 'tennis / exercise', 'talked to someone', 'music', 'water / snack', 'aquarium time', 'distraction'];
@@ -43,7 +45,7 @@ export function openCheckin({ existing, dKey, onSaved } = {}) {
       if (level.get() == null) { toast('Pick a level 0–10 first'); return; }
       const ts = new Date(when.value || Date.now());
       const rec = { ...c, id: c.id || uid(), dateKey: dateKey(ts), timestamp: ts.toISOString(), level: level.get(), durationMin: dur.value === '' ? null : +dur.value,
-        situation: sit.value.trim(), sensations: sens.get(), thought: thought.value.trim(), action: action.value.trim(), helped: helped.get() || null, levelAfter: after.get() };
+        situation: sit.value.trim(), sensations: sens.get(), thought: thought.value.trim(), action: action.value.trim(), helped: helped.get() || null, levelAfter: after.get(), writtenAt: c.id ? writtenOf(c) : new Date().toISOString(), updatedAt: new Date().toISOString() };
       const day = (await db.byIndex('entries', 'dateKey', rec.dateKey))[0]; if (day) rec.entryId = day.id;
       await db.put('checkins', rec); toast('Check-in saved ✓'); api.close(); onSaved && onSaved(rec);
     };
@@ -58,7 +60,7 @@ export function openCheckin({ existing, dKey, onSaved } = {}) {
       h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Did it help?'), helped.el),
       h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Rating after (0–10)'), after.el),
       h('div', { class: 'sticky-bar' }, h('button', { class: 'btn primary big block', onclick: save }, 'Save check-in'),
-        existing ? h('button', { class: 'btn danger block', onclick: async () => { if (await confirmBox('Delete this check-in?')) { await db.del('checkins', existing.id); toast('Check-in deleted'); api.close(); onSaved && onSaved(); } } }, 'Delete check-in') : null));
+        existing ? h('button', { class: 'btn danger block', onclick: async () => { if (await confirmBox('Delete this check-in?')) { await db.del('checkins', existing.id); if (existing.noteId) { const n = await db.get('entries', existing.noteId); if (n) { delete n.checkinId; await db.put('entries', n); } } toast('Check-in deleted'); api.close(); onSaved && onSaved(); } } }, 'Delete check-in') : null));
   });
 }
 
@@ -87,76 +89,8 @@ export async function migrateFactors() {
   await db.setSetting('factorsV2', true);
 }
 
-/** Pill group where "None" and the meals are mutually exclusive. get() -> null | 'none' | [meals] */
-function mealChips(value) {
-  let none = value === 'none', sel = new Set(Array.isArray(value) ? value : []);
-  const wrap = h('div', { class: 'chips', role: 'group', 'aria-label': 'Skipped meals' });
-  const draw = () => {
-    clear(wrap);
-    wrap.append(h('button', { type: 'button', class: 'chip' + (none ? ' on' : ''), 'aria-pressed': String(none), onclick: () => { none = !none; sel = new Set(); draw(); } }, 'None'));
-    MEALS.forEach(m => wrap.append(h('button', { type: 'button', class: 'chip' + (sel.has(m) ? ' on' : ''), 'aria-pressed': String(sel.has(m)),
-      onclick: () => { none = false; sel.has(m) ? sel.delete(m) : sel.add(m); draw(); } }, m[0].toUpperCase() + m.slice(1))));
-  };
-  draw();
-  return { el: wrap, get: () => none ? 'none' : sel.size ? MEALS.filter(m => sel.has(m)) : null };
-}
-
-export async function openFactors(dKey = dateKey(), onSaved) {
-  const existing = migrateFactor((await db.get('factors', dKey)) || { dateKey: dKey, custom: {} });
-  const customDefs = db.setting('customFactors', []);
-  openOverlay([ 'Daily factors', dKey ], (body, api) => {
-    const f = existing;
-    // Sleep, caffeine, alcohol, exercise (unchanged). Nothing is pre-selected: blank = not logged.
-    const sleep = numIn('d-sleep', f.sleepHrs, { step: '0.25', min: 0, max: 24 });
-    const cups = numIn('d-cups', f.caffeineCups, { min: 0 });
-    const after2 = chips([{ v: true, l: 'Yes' }, { v: false, l: 'No' }], f.caffeineAfter2pm == null ? [] : [f.caffeineAfter2pm], { multi: false, label: 'Any caffeine after 2pm' });
-    // Alcohol: counts by drink type + optional note. Total feeds Insights as before.
-    const ALC = [['beer', 'Beer'], ['wine', 'Wine'], ['shots', 'Shots'], ['mixed', 'Mixed drink'], ['other', 'Other']];
-    const ad = { ...(f.alcoholDetail || (f.alcohol > 0 ? { other: f.alcohol } : {})) };
-    let alcNone = f.alcohol === 0;
-    const alcTotal = () => ALC.reduce((t, [k]) => t + (ad[k] || 0), 0);
-    const alcNote = h('input', { id: 'd-alc-note', type: 'text', placeholder: 'Details, e.g. 2 beers with dinner, 1 shot', value: f.alcoholNote || '', 'aria-label': 'Alcohol details' });
-    const alcBox = h('div', { class: 'alc-box' });
-    const drawAlc = () => { clear(alcBox);
-      alcBox.append(h('button', { type: 'button', class: 'chip' + (alcNone && !alcTotal() ? ' on' : ''), 'aria-pressed': String(alcNone && !alcTotal()), onclick: () => { alcNone = !alcNone; if (alcNone) ALC.forEach(([k]) => delete ad[k]); drawAlc(); } }, 'No drinks'));
-      ALC.forEach(([k, l]) => alcBox.append(h('div', { class: 'alc-row' }, h('span', {}, l),
-        h('div', { class: 'stepper' },
-          h('button', { type: 'button', class: 'chip sc', 'aria-label': `Fewer ${l}`, onclick: () => { ad[k] = Math.max(0, (ad[k] || 0) - 1); if (!ad[k]) delete ad[k]; drawAlc(); } }, '−'),
-          h('output', { 'aria-live': 'polite' }, String(ad[k] || 0)),
-          h('button', { type: 'button', class: 'chip sc', 'aria-label': `More ${l}`, onclick: () => { ad[k] = (ad[k] || 0) + 1; alcNone = false; drawAlc(); } }, '+')))));
-    };
-    drawAlc();
-    const alc = { el: h('div', {}, alcBox, h('div', { class: 'field' }, h('label', { for: 'd-alc-note' }, 'Notes (optional)'), alcNote)) };
-    const ex = chips(['tennis', 'cycling', 'walk', 'run', 'none'], f.exercise, { multi: false, label: 'Exercise' });
-    // New fields
-    const work = scale(3, f.workStress ?? null, 'Work stress 0 to 3');
-    const home = scale(3, f.homeStress ?? null, 'Stress at home or family 0 to 3');
-    const meals = mealChips(f.skippedMeals);
-    const customCtl = customDefs.map(d => {
-      const cur = (f.custom || {})[d.id];
-      if (d.type === 'yesno') { const c = chips([{ v: true, l: 'Yes' }, { v: false, l: 'No' }], cur == null ? [] : [cur], { multi: false, label: d.name }); return { d, get: () => c.get() ?? false, el: h('div', { class: 'field' }, h('span', { class: 'lbl' }, d.name), c.el) }; }
-      const i = numIn('d-c-' + d.id, cur, { step: 'any' }); return { d, get: () => i.value === '' ? undefined : +i.value, el: field(d.name, i, 'd-c-' + d.id) };
-    });
-    const n = el => el.value === '' ? null : +el.value;
-    const save = async () => {
-      // a hand-edited hour count no longer matches the Quick Log bed/wake times
-      if (f.night?.bed && f.night?.wake && n(sleep) !== f.sleepHrs) { delete f.night.bed; delete f.night.wake; }
-      const rec = { ...f, dateKey: dKey, sleepHrs: n(sleep), caffeineCups: n(cups), caffeineAfter2pm: after2.get() ?? false, alcohol: alcTotal() > 0 ? alcTotal() : (alcNone ? 0 : null), alcoholDetail: alcTotal() > 0 ? { ...ad } : null, alcoholNote: alcNote.value.trim() || null, exercise: ex.get() ?? null,
-        workStress: work.get(), homeStress: home.get(), skippedMeals: meals.get(),
-        custom: Object.fromEntries(customCtl.map(c => [c.d.id, c.get()]).filter(x => x[1] !== undefined)), updatedAt: new Date().toISOString() };
-      await db.put('factors', rec); toast('Factors saved ✓'); api.close(); onSaved && onSaved();
-    };
-    body.append(h('p', { class: 'muted' }, 'Quick taps, once a day. Yes/No questions count as No if you skip them; other blanks count as “not logged”.'),
-      field('Sleep last night (hours)', sleep, 'd-sleep'), field('Caffeine (cups)', cups, 'd-cups'),
-      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Any caffeine after 2pm?'), after2.el),
-      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Alcohol'), alc.el), h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Exercise'), ex.el),
-      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Work stress (0–3)'), work.el),
-      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Stress at home / family (0–3)'), home.el),
-      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Skipped meals'), meals.el),
-      customCtl.map(c => c.el),
-      h('div', { class: 'sticky-bar' }, h('button', { class: 'btn primary big block', onclick: save }, 'Save factors')));
-  });
-}
+/** Day factors for a date, on the shared tap screen. */
+export const openFactors = (dKey = dateKey(), onSaved) => openQuickLog(onSaved, dKey, 'day');
 
 /* ---------------- Calming tools ---------------- */
 export function openCalming() {

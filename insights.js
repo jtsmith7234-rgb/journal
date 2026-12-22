@@ -1,7 +1,8 @@
 // insights.js — general insights (mood trend, calendar, mood by tag, streak) + anxiety sub-tab.
 import { h, clear, dateKey, fromKey, addDays, avg, round1, moodColor, MOODS, monthLabel } from './util.js';
 import * as db from './db.js';
-import { renderAnxiety, openDay } from './anxinsights.js';
+import { renderAnxiety } from './anxinsights.js';
+import { openDay } from './day.js';
 import { renderNotes } from './anxiety.js';
 import { openMonthlyPicker, exportConnectionsReport } from './report.js';
 import { analyze, coverageLine, rangeFor, sleepSummaryLines, noticeLines, strengthWord, fmtVal } from './connections.js';
@@ -20,7 +21,7 @@ export async function renderInsights(root) {
   if (sub === 'notes') return renderNotes(body);
   const entries = await db.all('entries');
   const quick = (await db.all('factors')).filter(x => x.mood != null), tapped = new Set(quick.map(x => x.dateKey));
-  const moods = entries.filter(e => !tapped.has(e.dateKey)).concat(quick.map(x => ({ dateKey: x.dateKey, createdAt: fromKey(x.dateKey).setHours(12), mood: x.mood })));
+  const moods = entries.filter(e => e.mood != null && !tapped.has(e.dateKey)).concat(quick.map(x => ({ dateKey: x.dateKey, createdAt: fromKey(x.dateKey).setHours(12), mood: x.mood })));
   if (!moods.length) { body.append(h('div', { class: 'card center empty' }, h('p', {}, 'Insights appear once you have entries. Try “Load demo data” in Settings.'))); return; }
   body.append(stats(entries), trend(moods, body, root), calendar(moods, root), moodByTag(entries));
 }
@@ -70,7 +71,7 @@ function calendar(entries, root) {
 }
 
 function moodByTag(entries) {
-  const g = new Map(); entries.forEach(e => (e.tags || []).forEach(t => (g.get(t) || g.set(t, []).get(t)).push(e.mood)));
+  const g = new Map(); entries.filter(e => e.mood != null).forEach(e => (e.tags || []).forEach(t => (g.get(t) || g.set(t, []).get(t)).push(e.mood)));
   const rows = [...g.entries()].map(([t, v]) => ({ t, a: avg(v), n: v.length })).sort((a, b) => b.a - a.a);
   return h('section', { class: 'card' }, h('h3', {}, 'Mood by tag'), rows.length ? rows.slice(0, 15).map(r => h('div', { class: 'bar-row' }, h('span', { class: 'bar-name wide' }, '#' + r.t),
     h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill mood', style: { width: (r.a / 5) * 100 + '%', background: moodColor(r.a) } })), h('span', { class: 'bar-val' }, round1(r.a) + ' (' + r.n + ')'))) : h('p', { class: 'muted' }, 'Add tags to entries to see this.'));

@@ -35,13 +35,22 @@ async function store(n, mode = 'readonly') { const db = await open(); return db.
 export const get = async (n, k) => wrap((await store(n)).get(k));
 export const all = async n => wrap((await store(n)).getAll());
 export const byIndex = async (n, idx, k) => wrap((await store(n)).index(idx).getAll(k));
+// Dated records always carry both dates. dateKey is the index; aboutDate mirrors it.
+export function dated(n, v) {
+  if (n !== 'entries' && n !== 'checkins' && n !== 'factors') return v;
+  v.aboutDate = v.dateKey;
+  if (n === 'factors') v.writtenAt = v.dayWrittenAt || v.sleepWrittenAt || v.writtenAt || v.updatedAt || null;
+  else v.writtenAt = v.writtenAt || v.createdAt || v.timestamp;
+  return v;
+}
 export async function put(n, v) {
+  dated(n, v);
   const db = await open();
   return new Promise((res, rej) => { const t = db.transaction(n, 'readwrite'); t.objectStore(n).put(v); t.oncomplete = () => res(v); t.onerror = () => rej(t.error); });
 }
 export async function putMany(n, list) {
   const db = await open();
-  return new Promise((res, rej) => { const t = db.transaction(n, 'readwrite'); const s = t.objectStore(n); list.forEach(v => s.put(v)); t.oncomplete = res; t.onerror = () => rej(t.error); });
+  return new Promise((res, rej) => { const t = db.transaction(n, 'readwrite'); const s = t.objectStore(n); list.forEach(v => s.put(dated(n, v))); t.oncomplete = res; t.onerror = () => rej(t.error); });
 }
 export async function del(n, k) {
   const db = await open();

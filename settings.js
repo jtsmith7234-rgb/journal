@@ -3,6 +3,7 @@ import { h, clear, uid, moodEl, toast, confirmBox, openOverlay, dateKey, addDays
 import * as db from './db.js';
 import { exportJSON, importJSON, exportRangeMarkdown } from './backup.js';
 import { exportBackupPDF, openMonthlyPicker } from './report.js';
+import { openReview } from './review.js';
 import { loadDemo, removeDemo, hasDemo } from './demo.js';
 import { getLock, setPin, verifyPin, removePin, setTiming } from './lock.js';
 import { applyAppearance, currentAppearance, saveAppearance, resetAppearance } from './theme.js';
@@ -18,8 +19,12 @@ export async function renderSettings(root, ctx) {
   root.append(h('h1', { class: 'view-title' }, 'Settings'),
     sec('Look & feel', row('Appearance', 'Themes, accent, fonts, size, cards, mood display', () => openAppearance())),
     sec('Writing', row('Templates', 'Add and edit your own', () => openTemplates())),
+    sec('Logging',
+      h('label', { class: 'switch-row' }, h('span', {}, 'Morning Check-in opens by itself', h('div', { class: 'muted small' }, 'Before noon, until last night and yesterday are logged.')),
+        h('input', { type: 'checkbox', role: 'switch', checked: db.setting('autoCheckin', true) ? true : null, onchange: e => db.setSetting('autoCheckin', e.target.checked) })),
+      row('Review recent dates', 'Check that the last 14 days are filed under the right day', () => openReview())),
     sec('Reminder',
-      h('label', { class: 'switch-row' }, h('span', {}, 'Remind me about a missed day', h('div', { class: 'muted small' }, 'Shows a note on the New tab if any day in the past week has nothing logged.')),
+      h('label', { class: 'switch-row' }, h('span', {}, 'Remind me about missed days', h('div', { class: 'muted small' }, 'Shows a note on the New tab when yesterday or another day in the past week isn’t logged.')),
         h('input', { type: 'checkbox', role: 'switch', checked: db.setting('remindMissed', true) ? true : null, onchange: e => db.setSetting('remindMissed', e.target.checked) }))),
     sec('Anxiety & pattern tracking',
       h('label', { class: 'switch-row' }, h('span', {}, 'Enable anxiety module', h('div', { class: 'muted small' }, 'Check-ins, daily factors, insights and notes. Turning off hides it; data is kept.')),

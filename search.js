@@ -1,7 +1,9 @@
 // search.js — search, filters, date-aware queries, sort, highlights, saved searches.
-import { h, clear, uid, MOODS, moodEl, toast, confirmBox, dateKey, fromKey, debounce } from './util.js';
+import { h, clear, uid, MOODS, moodEl, toast, confirmBox, dateKey, fromKey, debounce, highlight } from './util.js';
 import * as db from './db.js';
 import { entryCard, anxietyByDay, openEntryDetail, allTags } from './entry.js';
+import { openDay } from './day.js';
+import { aboutText } from './about.js';
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const monthIdx = s => { s = s.toLowerCase().replace('.', ''); const i = MONTHS.findIndex(m => m === s || (s.length >= 3 && m.startsWith(s) && s.length <= 4 && (s === 'sept' || s.length === 3))); return i; };
@@ -30,6 +32,7 @@ export async function renderSearch(root) {
   clear(root);
   const entries = await db.all('entries'), anx = await anxietyByDay(), tags = await allTags();
   const checkDays = new Set((await db.all('checkins')).map(c => c.dateKey));
+  const dreams = (await db.all('factors')).filter(f => f.night?.text);
   const saved = await db.all('savedSearches');
   const results = h('div', { 'aria-live': 'polite' }), count = h('p', { class: 'muted' });
   const filters = h('div', { class: 'filters' });
@@ -86,12 +89,14 @@ export async function renderSearch(root) {
       if (state.to && e.dateKey > state.to) return false;
       return true;
     });
-    const by = { newest: (a, b) => b.createdAt.localeCompare(a.createdAt), oldest: (a, b) => a.createdAt.localeCompare(b.createdAt), mood: (a, b) => b.mood - a.mood || b.createdAt.localeCompare(a.createdAt) };
+    const by = { newest: (a, b) => b.createdAt.localeCompare(a.createdAt), oldest: (a, b) => a.createdAt.localeCompare(b.createdAt), mood: (a, b) => (b.mood || 0) - (a.mood || 0) || b.createdAt.localeCompare(a.createdAt) };
     list.sort(by[state.sort]);
     clear(results);
     const hl = terms.length ? terms : (raw && !p ? [raw] : []);
     count.textContent = `${list.length} ${list.length === 1 ? 'entry' : 'entries'}${p ? ' (date match included)' : ''}`;
     list.slice(0, 100).forEach(e => results.append(entryCard(e, { anx, hl, onOpen: x => openEntryDetail(x.id, () => renderSearch(root)) })));
+    if (hl.length) dreams.filter(f => hl.every(t => f.night.text.toLowerCase().includes(t.toLowerCase())) && (!state.from || f.dateKey >= state.from) && (!state.to || f.dateKey <= state.to)).slice(0, 20)
+      .forEach(f => results.append(h('button', { class: 'card', onclick: () => openDay(f.dateKey, () => renderSearch(root)) }, h('strong', {}, '🌙 Dream note, ' + aboutText(f.dateKey)), h('p', { class: 'preview' }, highlight(f.night.text, hl)))));
     if (list.length > 100) results.append(h('p', { class: 'muted' }, 'Showing first 100 — refine your search.'));
   }
   const savedBox = h('div', { class: 'card' });

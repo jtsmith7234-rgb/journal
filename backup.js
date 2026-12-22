@@ -13,8 +13,9 @@ function dataUrlToBlob(u) { const [head, b64] = u.split(','); const mime = head.
 export async function collectData() {
   const photos = [];
   for (const p of await db.all('photos')) photos.push({ id: p.id, blob: await blobToDataUrl(p.blob), thumb: p.thumb ? await blobToDataUrl(p.thumb) : null });
-  const settings = (await db.all('settings')).filter(s => !['lastExport', 'firstRun', 'seeded', 'bannerSnooze', 'remindDismissed'].includes(s.key));
-  return { app: 'journal', format: 1, exportedAt: new Date().toISOString(),
+  const settings = (await db.all('settings')).filter(s => !['lastExport', 'firstRun', 'seeded', 'bannerSnooze', 'remindDismissed', 'checkin', 'logTodayInstead', 'reviewSeen', 'aboutV1'].includes(s.key));
+  return { app: 'journal', format: 2,   // 2: entries, check-ins and factors carry writtenAt and aboutDate
+    exportedAt: new Date().toISOString(),
     entries: await db.all('entries'), photos, checkins: await db.all('checkins'), factors: await db.all('factors'),
     templates: await db.all('templates'), savedSearches: await db.all('savedSearches'), anxietyNotes: await db.all('anxietyNotes'), settings,
     appearance: JSON.parse(localStorage.getItem('journal.appearance') || '{}') };
@@ -37,6 +38,8 @@ export async function importJSON(file) {
     } else d = JSON.parse(await file.text());
   } catch (e) { toast('Could not read that file'); return; }
   if (d.app !== 'journal') { toast('Not a Journal backup'); return; }
+  // aboutDate wins if a file was edited by hand; older backups only have dateKey
+  for (const s of ['entries', 'checkins', 'factors']) for (const r of d[s] || []) if (/^\d{4}-\d\d-\d\d$/.test(r.aboutDate || '')) r.dateKey = r.aboutDate;
   const stat = { entries: 0, skipped: 0 };
   const have = new Map((await db.all('entries')).map(e => [e.id, e]));
   const sig = new Set([...have.values()].map(e => e.createdAt + '|' + e.text));
@@ -54,7 +57,7 @@ export async function importJSON(file) {
     const cur = new Map((await db.all(store)).map(x => [x[key], x]));
     await db.putMany(store, (list || []).filter(x => { const c = cur.get(x[key]); return !c || (newer && (x.updatedAt || '') > (c.updatedAt || '')); }));
   };
-  await mergeBy('checkins', 'id', d.checkins); await mergeBy('factors', 'dateKey', (d.factors || []).map(migrateFactor), true);
+  await mergeBy('checkins', 'id', d.checkins, true); await mergeBy('factors', 'dateKey', (d.factors || []).map(migrateFactor), true);
   await mergeBy('templates', 'id', d.templates); await mergeBy('savedSearches', 'id', d.savedSearches);
   // notes: union of list items
   const mine = (await db.get('anxietyNotes', 'main')), theirs = (d.anxietyNotes || []).find(n => n.id === 'main');
@@ -71,8 +74,9 @@ export async function importJSON(file) {
 /** Markdown export for a date range. */
 export async function exportRangeMarkdown(from, to) {
   const es = (await db.all('entries')).filter(e => e.dateKey >= from && e.dateKey <= to);
-  if (!es.length) { toast('No entries in that range'); return; }
-  await saveFile(`journal-${from}_to_${to}.md`, await entriesToMarkdown(es), 'text/markdown');
+  const fs = (await db.all('factors')).filter(f => f.dateKey >= from && f.dateKey <= to);
+  if (!es.length && !fs.length) { toast('Nothing logged in that range'); return; }
+  await saveFile(`journal-${from}_to_${to}.md`, await entriesToMarkdown(es, fs), 'text/markdown');
 }
 
 /** Banner shown on New/Timeline when 14+ days since last export. */

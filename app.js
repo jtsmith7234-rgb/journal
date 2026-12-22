@@ -1,16 +1,20 @@
 // app.js — boot, tab routing, shortcuts, lock, service-worker update flow.
 import * as db from './db.js';
-import { h, clear, $, uid, dateKey, addDays, fromKey, toast, confirmBox, VERSION } from './util.js';
+import { h, clear, $, uid, dateKey, addDays, toast, confirmBox, VERSION } from './util.js';
 import { syncFromDb, watchSystem } from './theme.js';
 import { entryForm } from './entry.js';
-import { openCheckin, openFactors, migrateFactors, migrateFactor } from './anxiety.js';
+import { openCheckin, openFactors, migrateFactors } from './anxiety.js';
 import { renderTimeline } from './timeline.js';
 import { renderSearch } from './search.js';
 import { renderInsights } from './insights.js';
 import { renderSettings } from './settings.js';
 import { backupBanner } from './backup.js';
-import { openQuickLog, hasDay } from './quicklog.js';
-import { initLock } from './lock.js';
+import { openQuickLog } from './quicklog.js';
+import { autoStart, openMorning, openRecap, nextStep } from './checkin.js';
+import { openNow, loadNowDraft } from './now.js';
+import { openReview, reviewList } from './review.js';
+import { addDates, hasDay, targetDay, yesterdayKey, possessive, shortDay } from './about.js';
+import { initLock, whenUnlocked } from './lock.js';
 
 const ic = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const TABS = [
@@ -39,71 +43,92 @@ async function seed() {
 function drawTabs() {
   clear(tabbar);
   TABS.forEach(([k, label, icon]) => tabbar.append(h('a', { href: '#/' + k, class: 'tab', 'aria-current': current === k ? 'page' : null }, h('span', { class: 'tab-ic', 'aria-hidden': 'true', html: icon }), h('span', {}, label))));
+  tabbar.insertBefore(h('button', { type: 'button', class: 'tab-now', 'aria-label': 'Note right now', onclick: () => openNow(route) }, h('span', { 'aria-hidden': 'true' }, '+')), tabbar.children[2]);
 }
 
-/** Prominent "Today's factors" card shown between the date and the narrative. */
-async function factorsCard() {
+/** Factors card inside New Entry. Follows the day chosen under "Writing about". */
+async function factorsCard(day) {
   const card = h('div', { class: 'card factors-card' });
   const draw = async () => {
-    const f = await db.get('factors', dateKey());
-    const logged = !!f && Object.entries(f).some(([k, v]) => !['dateKey', 'updatedAt', 'demo', 'custom'].includes(k) && v != null);
-    clear(card);
-    card.classList.toggle('done', logged);
-    card.append(h('div', { class: 'fc-text' }, h('strong', {}, 'Today’s factors'),
-        h('span', { class: 'muted small' }, logged ? '✓ Logged today. Tap to review or edit.' : 'Sleep, caffeine, stress, meals… takes 20 seconds.')),
-      h('button', { type: 'button', class: 'btn ' + (logged ? '' : 'primary'), onclick: () => openFactors(dateKey(), draw) }, logged ? 'Edit' : 'Select factors'));
+    const logged = hasDay(await db.get('factors', day));
+    clear(card); card.classList.toggle('done', logged);
+    card.append(h('div', { class: 'fc-text' }, h('strong', {}, possessive(day, 'factors')),
+        h('span', { class: 'muted small' }, logged ? `✓ Logged for ${shortDay(day)}. Tap to review or edit.` : 'Mood, stress, drinks, meals… about 20 seconds.')),
+      h('button', { type: 'button', class: 'btn ' + (logged ? '' : 'primary'), onclick: () => openFactors(day, () => { draw(); drawTop(); }) }, logged ? 'Edit' : 'Select factors'));
   };
   await draw();
   return card;
 }
 
-/** Gentle, dismissible note listing days in the past week with nothing logged at all. */
-async function missedDayNote(slot) {
-  const today = dateKey();
-  if (db.setting('remindMissed', true) === false || db.setting('remindDismissed') === today) return clear(slot);
-  const { entries, checkins, factors } = await db.loadAll();
-  // sleep alone doesn't fill in a day: it's logged the morning of, the rest the next morning
-  const logged = new Set([...entries, ...checkins, ...factors.filter(x => hasDay(migrateFactor(x)) || x.mood)].map(r => r.dateKey));
-  // never count days from before the journal was first used
-  const first = [...entries, ...checkins, ...factors].map(r => r.dateKey).sort()[0];
-  // before noon, yesterday isn't "missed" yet
-  const from = new Date().getHours() < 12 ? 2 : 1;
-  const missed = [1, 2, 3, 4, 5, 6, 7].filter(n => n >= from).map(n => [n, dateKey(addDays(new Date(), -n))]).filter(([, k]) => first && k >= first && !logged.has(k));
-  clear(slot);
-  if (!missed.length) return;
-  const name = ([n, k]) => n === 1 ? 'Yesterday' : fromKey(k).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-  slot.append(h('div', { class: 'banner missed', role: 'status' },
-    h('span', {}, missed.length === 1 ? 'You missed a day. Tap it to fill it in.' : `You missed ${missed.length} days this week. Tap one to fill it in.`),
-    missed.map(m => h('button', { type: 'button', class: 'btn primary', onclick: () => openQuickLog(route, m[1]) }, name(m))),
-    h('button', { type: 'button', class: 'btn', onclick: async () => { await db.setSetting('remindDismissed', today); clear(slot); } }, 'Not today')));
+/* ---------- notes at the top of the New tab ---------- */
+const banner = (text, ...btns) => h('div', { class: 'banner missed', role: 'status' }, h('span', {}, text), btns);
+const bbtn = (label, onclick, primary) => h('button', { type: 'button', class: 'btn' + (primary ? ' primary' : ''), onclick }, label);
+
+/** What still needs logging. One message at a time: this morning, yesterday, then older days. */
+async function loggingNote(all) {
+  const today = dateKey(), y = yesterdayKey(), hour = new Date().getHours();
+  if (hour >= MORNING && hour < 12 && await nextStep()) return banner('Morning Check-in: last night’s sleep and yesterday.', bbtn(db.setting('checkin')?.date === today ? 'Continue' : 'Start', () => openMorning(route), true));
+  if (db.setting('remindMissed', true) === false) return null;
+  if (await targetDay(all) === y) return banner('Yesterday isn’t logged yet. Log it now?', bbtn('Log it now', () => openRecap(y, route), true),
+    bbtn('Log today instead', async () => { await db.setSetting('logTodayInstead', today); route(); }));
+  if (db.setting('remindDismissed') === today || db.setting('logTodayInstead') === today) return null;
+  const { entries, checkins, factors } = all;
+  const logged = new Set([...entries, ...checkins, ...factors.filter(hasDay)].map(r => r.dateKey));
+  const first = [...entries, ...checkins, ...factors].map(r => r.dateKey).sort()[0];   // never count days before the journal was used
+  const missed = [2, 3, 4, 5, 6, 7].map(n => dateKey(addDays(new Date(), -n))).filter(k => first && k >= first && !logged.has(k));
+  if (!missed.length) return null;
+  return banner(missed.length === 1 ? 'You missed a day. Tap it to fill it in.' : `You missed ${missed.length} days this week. Tap one to fill it in.`,
+    missed.map(k => bbtn(shortDay(k), () => openRecap(k, route), true)), bbtn('Not today', async () => { await db.setSetting('remindDismissed', today); drawTop(); }));
+}
+let topRun = 0;
+async function drawTop() {
+  const run = ++topRun, all = await db.loadAll(), out = [await loggingNote(all)], y = yesterdayKey();
+  const hour = new Date().getHours(), morning = hour >= MORNING && hour < 12 && await nextStep();
+  // a recap started in the check-in for a day this screen isn't showing
+  const target = await targetDay(all);
+  for (const d of await db.all('draft')) if (d.id.startsWith('recap:') && d.about !== target && !(morning && d.about === y) && (d.text || d.title)) out.push(banner(`Unfinished recap for ${shortDay(d.about)}.`, bbtn('Continue', () => openRecap(d.about, route, 3), true)));
+  if (!out.some(Boolean) && !db.setting('reviewSeen') && (await reviewList()).some(i => i.why)) {
+    const seen = () => db.setSetting('reviewSeen', true);
+    out.push(banner('Some recent entries may be about the day before. Want to check them?', bbtn('Review dates', async () => { await seen(); openReview(route); }, true), bbtn('No thanks', async () => { await seen(); drawTop(); })));
+  }
+  const slot = $('#missed'); if (slot && run === topRun) { clear(slot); slot.append(...out.filter(Boolean)); }
 }
 
-async function renderNew() {
-  clear(view);
-  const anx = db.anxietyOn();
-  view.append(h('div', { class: 'row between center-y' }, h('h1', { class: 'view-title' }, 'New entry'),
-    anx ? h('button', { class: 'btn anx-btn', onclick: () => openCheckin() }, '💗 Anxiety check-in') : null));
-  const missed = h('div', { id: 'missed' }); await missedDayNote(missed); view.append(missed);
-  view.append(h('button', { class: 'btn primary block ql-open', onclick: () => openQuickLog(route) }, '⚡ Quick Log'));
-  const banner = await backupBanner(); if (banner) view.append(banner);
-  view.append(await entryForm({ isDraft: true, autofocus: true, onSaved: () => {}, slot: anx ? await factorsCard() : null }));
+let form = null;
+async function renderNew(live) {
+  const anx = db.anxietyOn(), box = h('div');
+  box.append(h('div', { class: 'row between center-y' }, h('h1', { class: 'view-title' }, 'New entry'),
+      anx ? h('button', { class: 'btn anx-btn', onclick: () => openCheckin() }, '💗 Anxiety check-in') : null),
+    h('div', { id: 'missed' }),
+    h('div', { class: 'home-acts' }, h('button', { class: 'btn primary', onclick: () => openQuickLog(route) }, '⚡ Quick Log'), h('button', { class: 'btn', onclick: () => openNow(route), 'aria-label': 'Now: note right now' }, '+ Now')));
+  const b = await backupBanner(); if (b) box.append(b);
+  const f = await entryForm({ isDraft: true, autofocus: true, onSaved: route, slot: factorsCard });
+  if (!live()) return;
+  form = f; box.append(f); clear(view); view.append(...box.childNodes);
+  await drawTop();
 }
 
+const MORNING = 4;   // before 4 AM is still the night, not the morning
 const routes = { new: renderNew, timeline: () => renderTimeline(view), search: () => renderSearch(view), insights: () => renderInsights(view), settings: () => renderSettings(view, ctx) };
+let run = 0, shownDay = dateKey();
 async function route() {
-  const k = (location.hash.replace('#/', '') || 'new'); current = routes[k] ? k : 'new';
-  drawTabs(); view.scrollTo(0, 0); await routes[current]();
+  const me = ++run, k = (location.hash.replace('#/', '') || 'new'); current = routes[k] ? k : 'new'; shownDay = dateKey();
+  if (form) { const f = form; form = null; await f.flushDraft(); if (me !== run) return; }
+  drawTabs(); view.scrollTo(0, 0); await routes[current](() => me === run);
 }
 const go = k => { if (location.hash === '#/' + k) route(); else location.hash = '#/' + k; };
 
-/** Manifest shortcuts open ./?action=quicklog|new|anxiety|search */
+/** Manifest shortcuts open ./?action=quicklog|checkin|now|new|anxiety|search */
 function handleShortcut() {
-  const a = new URLSearchParams(location.search).get('action'); if (!a) return;
+  const a = new URLSearchParams(location.search).get('action'); if (!a) return false;
   history.replaceState(null, '', location.pathname + location.hash);
   if (a === 'quicklog') { go('new'); setTimeout(() => openQuickLog(route), 150); }
+  else if (a === 'checkin') { go('new'); setTimeout(() => openMorning(route), 150); }
+  else if (a === 'now') { go('new'); setTimeout(() => openNow(route), 150); }
   else if (a === 'search') go('search');
   else if (a === 'anxiety') { go('new'); if (db.anxietyOn()) setTimeout(() => openCheckin(), 150); }
   else go('new');
+  return true;
 }
 
 /* ---- service worker + update flow ---- */
@@ -137,13 +162,21 @@ const ctx = {
 };
 
 async function boot() {
-  await db.open(); await db.loadSettings(); await seed(); await migrateFactors(); syncFromDb(); watchSystem();
+  await db.open(); await db.loadSettings(); await seed(); await migrateFactors(); await addDates(); await loadNowDraft(); syncFromDb(); watchSystem();
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   await initLock(resetAll);
   addEventListener('hashchange', route);
-  await route(); handleShortcut(); initSW();
+  await route(); const viaShortcut = handleShortcut(); initSW();
   // the home-screen app resumes without reloading, so re-check when it comes back
-  document.addEventListener('visibilitychange', () => { const slot = $('#missed'); if (document.visibilityState === 'visible' && slot) missedDayNote(slot); });
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible') return;
+    await db.get('lock', 'pin'); await new Promise(r => setTimeout(r, 60)); await whenUnlocked();
+    if (shownDay !== dateKey()) {   // left open overnight: labels like "Yesterday" moved on
+      const stale = $('.ql'); if (stale) await stale.shut(); await route();
+    } else if ($('#missed')) drawTop();
+    autoStart(route);
+  });
   document.documentElement.classList.add('ready');
+  if (!viaShortcut) { await whenUnlocked(); autoStart(route); }
 }
 boot().catch(e => { document.body.append(h('pre', { class: 'card' }, 'Startup error: ' + e.message)); });

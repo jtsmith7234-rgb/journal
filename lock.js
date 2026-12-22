@@ -21,6 +21,9 @@ export async function setTiming(t) { const l = await getLock(); if (l) { l.timin
 export const removePin = () => { cfg = null; return db.del('lock', 'pin'); };
 
 export const isLocked = () => !!overlay;
+const waiting = [];
+/** Resolves at once when unlocked, otherwise after the right PIN. */
+export const whenUnlocked = () => new Promise(r => overlay ? waiting.push(r) : r());
 
 /** Show the lock screen. onReset wipes everything (forgotten PIN). */
 export function showLock(onReset) {
@@ -32,7 +35,7 @@ export function showLock(onReset) {
   const draw = () => { clear(dots); for (let i = 0; i < Math.max(4, val.length); i++) dots.append(h('span', { class: i < val.length ? 'on' : '' })); };
   const tryPin = async () => {
     if (busy || val.length < 4) return; busy = true;
-    if (await verifyPin(val)) { overlay.remove(); overlay = null; app.removeAttribute('inert'); document.querySelectorAll('.overlay').forEach(o => o.removeAttribute('inert')); return; }
+    if (await verifyPin(val)) { overlay.remove(); overlay = null; app.removeAttribute('inert'); document.querySelectorAll('.overlay').forEach(o => o.removeAttribute('inert')); waiting.splice(0).forEach(fn => fn()); return; }
     fails++; val = ''; input.value = ''; draw(); msg.textContent = 'Incorrect PIN'; busy = false;
     if (fails >= 5) { busy = true; msg.textContent = 'Too many tries. Wait 10 seconds.'; setTimeout(() => { busy = false; fails = 0; msg.textContent = ''; }, 10000); }
   };
