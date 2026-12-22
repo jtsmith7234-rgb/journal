@@ -139,6 +139,8 @@ export async function openFactors(dKey = dateKey(), onSaved) {
     });
     const n = el => el.value === '' ? null : +el.value;
     const save = async () => {
+      // a hand-edited hour count no longer matches the Quick Log bed/wake times
+      if (f.night?.bed && f.night?.wake && n(sleep) !== f.sleepHrs) { delete f.night.bed; delete f.night.wake; }
       const rec = { ...f, dateKey: dKey, sleepHrs: n(sleep), caffeineCups: n(cups), caffeineAfter2pm: after2.get() ?? false, alcohol: alcTotal() > 0 ? alcTotal() : (alcNone ? 0 : null), alcoholDetail: alcTotal() > 0 ? { ...ad } : null, alcoholNote: alcNote.value.trim() || null, exercise: ex.get() ?? null,
         workStress: work.get(), homeStress: home.get(), skippedMeals: meals.get(),
         custom: Object.fromEntries(customCtl.map(c => [c.d.id, c.get()]).filter(x => x[1] !== undefined)), updatedAt: new Date().toISOString() };

@@ -30,6 +30,9 @@ export function factorLine(f) {
   const p = [], v = x => x !== null && x !== undefined;
   f = migrateFactor(f);
   if (v(f.sleepHrs)) p.push(`Sleep ${f.sleepHrs} hrs`);
+  const clock = t => new Date(`2000-01-01T${t}`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  if (f.night?.bed) p.push(`Bed ${clock(f.night.bed)}`);
+  if (f.night?.wake) p.push(`Up ${clock(f.night.wake)}`);
   if (v(f.caffeineCups)) p.push(`Caffeine ${f.caffeineCups} cup${f.caffeineCups === 1 ? '' : 's'}`);
   if (f.caffeineAfter2pm === true) p.push('Caffeine after 2pm');
   if (v(f.alcohol)) { const nm = { beer: 'beer', wine: 'wine', shots: 'shot', mixed: 'mixed drink', other: 'other' }; const det = f.alcoholDetail ? Object.entries(f.alcoholDetail).filter(([, c]) => c > 0).map(([k, c]) => `${c} ${nm[k] || k}${c > 1 && k !== 'wine' && k !== 'other' ? 's' : ''}`).join(', ') : ''; p.push(`Alcohol ${f.alcohol}${det ? ' (' + det + ')' : ''}${f.alcoholNote ? ' - ' + f.alcoholNote : ''}`); }

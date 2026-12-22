@@ -9,7 +9,15 @@ const DAY_KEYS = ['caffeineCups', 'caffeineAfter2pm', 'alcohol', 'alcoholDetail'
 const clone = o => JSON.parse(JSON.stringify(o));
 const has = v => v !== null && v !== undefined;
 export const hasDay = f => DAY_KEYS.some(k => has(f[k])) || Object.keys(f.custom || {}).length > 0;
-const hasNight = f => has(f.sleepHrs) || has(f.night?.quality) || has(f.night?.wakings);
+const hasNight = f => has(f.sleepHrs) || !!f.night?.bed || !!f.night?.wake || has(f.night?.quality) || has(f.night?.wakings);
+// hours between two "HH:MM" clock times, crossing midnight
+export const sleptHours = (bed, wake) => {
+  if (!bed || !wake) return null;
+  const m = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+  const mins = (m(wake) - m(bed) + 1440) % 1440;
+  return mins ? Math.round(mins / 60 * 100) / 100 : null;
+};
+const hm = hrs => { const m = Math.round(hrs * 60); return `${Math.floor(m / 60)} h ${m % 60} min`; };
 const isEmpty = f => !hasDay(f) && !hasNight(f) && !f.night?.type && !has(f.mood) && !f.alcoholNote;
 
 // Before noon, sleep is saved to today and the day questions to yesterday, so a
@@ -53,10 +61,43 @@ export async function openQuickLog(onClose, day) {
   const field = k => [() => f[k], v => { f[k] = v; }];
   const night = k => [() => f.night?.[k] ?? null, v => { const n = { ...(f.night || {}) }; if (v === null) delete n[k]; else n[k] = v; if (Object.keys(n).length) f.night = n; else delete f.night; }];
 
+  // Native time wheels. Updates in place: redrawing would close the open wheel.
+  function timeRow(onHours) {
+    const box = (k, label) => {
+      const input = h('input', { type: 'time', class: 'ql-time-in', value: f.night?.[k] || '', 'aria-label': label });
+      const ph = h('span', { class: 'ql-time-ph', 'aria-hidden': 'true', hidden: input.value ? true : null }, 'Set time');
+      const apply = () => {
+        if ((f.night?.[k] || '') === input.value) return;
+        const had = sleptHours(f.night?.bed, f.night?.wake);
+        const n = { ...(f.night || {}) }; if (input.value) n[k] = input.value; else delete n[k];
+        if (Object.keys(n).length) f.night = n; else delete f.night;
+        const hrs = sleptHours(n.bed, n.wake);
+        if (hrs !== null) f.sleepHrs = hrs; else if (had !== null) f.sleepHrs = null;
+        ph.hidden = !!input.value; undo = null; save(); onHours();
+      };
+      input.addEventListener('input', apply); input.addEventListener('change', apply);
+      return h('label', { class: 'ql-time' }, h('span', { class: 'ql-lbl' }, label), h('span', { class: 'ql-time-wrap' }, input, ph));
+    };
+    return h('div', { class: 'ql-times' }, box('bed', 'Went to bed'), box('wake', 'Woke up'));
+  }
+
   function nightRows() {
     const nearest = () => has(f.sleepHrs) ? Math.min(9, Math.max(4, Math.round(f.sleepHrs))) : null;
+    const pills = [4, 5, 6, 7, 8, 9].map(v => pill(v === 4 ? '≤4' : v === 9 ? '9+' : String(v), false, () => {
+      // picking hours by hand replaces the times
+      const off = f.sleepHrs === v;
+      if (f.night) { delete f.night.bed; delete f.night.wake; if (!Object.keys(f.night).length) delete f.night; }
+      f.sleepHrs = off ? null : v; commit(); }, `${v} hours`));
+    const hours = row('Hours slept', pills, 'stack');
+    const showHours = () => {
+      const exact = sleptHours(f.night?.bed, f.night?.wake);
+      hours.querySelector('.ql-lbl').textContent = exact !== null ? `Hours slept: ${hm(exact)}` : 'Hours slept';
+      pills.forEach((p, i) => { const on = nearest() === i + 4; p.classList.toggle('on', on); p.setAttribute('aria-pressed', String(on)); });
+    };
+    showHours();
     return [
-      row('Hours slept', [4, 5, 6, 7, 8, 9].map(v => pill(v === 4 ? '≤4' : v === 9 ? '9+' : String(v), nearest() === v, () => { f.sleepHrs = nearest() === v ? null : v; commit(); }, `${v} hours`)), 'stack'),
+      timeRow(showHours),
+      hours,
       choice('Sleep quality (1 poor, 5 great)', [1, 2, 3, 4, 5].map(v => [v, String(v), `Sleep quality ${v} of 5`]), ...night('quality'), 'stack'),
       choice('Woke up in the night', [['none', 'No'], ['once', 'Once'], ['several', '2 or more']], ...night('wakings'), 'stack'),
       choice('Dream', [['pleasant', 'Pleasant'], ['neutral', 'Neutral'], ['strange', 'Strange'], ['bad', 'Upsetting'], ['nightmare', 'Nightmare'], ['none', 'Don’t recall']], ...night('type'), 'stack three')
@@ -109,8 +150,11 @@ export async function openQuickLog(onClose, day) {
     if (!prev) return toast(isNight ? 'No earlier sleep log to copy yet' : 'No earlier day to copy yet');
     const before = clone(f);
     if (isNight) {
-      if (has(prev.sleepHrs)) f.sleepHrs = prev.sleepHrs;
-      ['quality', 'wakings'].forEach(k => { if (has(prev.night?.[k])) f.night = { ...(f.night || {}), [k]: prev.night[k] }; });
+      if (has(prev.sleepHrs)) {
+        f.sleepHrs = prev.sleepHrs;
+        if (f.night) { delete f.night.bed; delete f.night.wake; }
+      }
+      ['bed', 'wake', 'quality', 'wakings'].forEach(k => { if (has(prev.night?.[k])) f.night = { ...(f.night || {}), [k]: prev.night[k] }; });
     } else {
       DAY_KEYS.filter(k => k !== 'alcohol' && k !== 'alcoholDetail').forEach(k => { if (has(prev[k])) f[k] = clone(prev[k]); });
       if (has(prev.alcohol)) { f.alcohol = prev.alcohol; f.alcoholDetail = prev.alcoholDetail ? { ...prev.alcoholDetail } : null; }

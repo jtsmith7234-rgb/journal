@@ -200,3 +200,11 @@ details.card summary { cursor: pointer; font-weight: 600; min-height: 44px; disp
 .ql-mood > span { display: flex; flex-direction: column; align-items: center; gap: 1px; margin: 0; line-height: 1.2; }
 @media (min-height: 740px) { .ql { --ql-h: 46px; --ql-gap: 9px; } .ql-mood { min-height: 56px; } }
 @media (max-height: 700px) { .ql-mood { min-height: 48px; padding: 3px 2px; } }
+.ql-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ql-time { display: flex; flex-direction: column; gap: 3px; min-width: 0; margin: 0; }
+.ql-time-wrap { position: relative; display: block; }
+.ql input.ql-time-in { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; height: 48px; margin: 0; padding: 0 10px; font: inherit; font-size: 16px; font-weight: 600; text-align: center; border-radius: 12px; border: 1px solid var(--border); background: var(--card); color: var(--text); }
+.ql input.ql-time-in::-webkit-date-and-time-value { text-align: center; }
+.ql-time-ph { position: absolute; inset: 1px; display: flex; align-items: center; justify-content: center; border-radius: 11px; background: var(--card); color: var(--muted); font-size: .9rem; pointer-events: none; }
+.ql-time-ph[hidden] { display: none; }
+@media (max-height: 700px) { .ql input.ql-time-in { height: 38px; } .ql:has(.ql-row.stack.three) { --ql-gap: 6px; } .ql-row.stack:not(.three) .ql-pill:not(.ql-mood), .ql-row.stack.three .ql-pill { min-height: 40px; } }
