@@ -1,36 +1,46 @@
 // quicklog.js — taps-only logging. One screen per half, auto-saves every tap.
 // Unanswered stays "not logged". Day fields live on the factors record for that date;
 // sleep/dream taps live in f.night, the tapped mood in f.mood.
-import { h, clear, dateKey, fromKey, MOODS, moodEl, toast } from './util.js';
+import { h, clear, dateKey, addDays, fromKey, MOODS, moodEl, toast } from './util.js';
 import * as db from './db.js';
 import { migrateFactor, mealsOf, MEALS } from './anxiety.js';
 
 const DAY_KEYS = ['caffeineCups', 'caffeineAfter2pm', 'alcohol', 'alcoholDetail', 'exercise', 'workStress', 'homeStress', 'skippedMeals'];
 const clone = o => JSON.parse(JSON.stringify(o));
 const has = v => v !== null && v !== undefined;
-const hasDay = f => DAY_KEYS.some(k => has(f[k])) || Object.keys(f.custom || {}).length > 0;
+export const hasDay = f => DAY_KEYS.some(k => has(f[k])) || Object.keys(f.custom || {}).length > 0;
 const hasNight = f => has(f.sleepHrs) || has(f.night?.quality) || has(f.night?.wakings);
 const isEmpty = f => !hasDay(f) && !hasNight(f) && !f.night?.type && !has(f.mood) && !f.alcoholNote;
 
-// day defaults to today; the missed-day reminder passes yesterday.
+// Before noon, sleep is saved to today and the day questions to yesterday, so a
+// morning catch-up lands on the right dates. The missed-day reminder passes `day`.
 export async function openQuickLog(onClose, day) {
   if (document.querySelector('.ql')) return;
   document.activeElement?.blur?.();
-  const key = day || dateKey();
-  const past = key !== dateKey();
-  const stored = await db.get('factors', key);
-  const f = migrateFactor(stored || { dateKey: key, custom: {} });
-  f.custom = f.custom || {};
-  let half = !past && new Date().getHours() < 12 ? 'night' : 'day', undo = null, queue = Promise.resolve(), timer = null;
+  const today = dateKey(), yesterday = dateKey(addDays(new Date(), -1));
+  const morning = !day && new Date().getHours() < 12;
+  const past = !!day && day !== today;
+  const keyFor = half => day || (morning && half === 'day' ? yesterday : today);
+  let half = past || (!day && !morning) ? 'day' : 'night';
+  if (day === today && new Date().getHours() < 12) half = 'night';
+  let key, f, undo = null, queue = Promise.resolve(), timer = null;
+  const load = async () => {
+    await queue;
+    key = keyFor(half);
+    f = migrateFactor((await db.get('factors', key)) || { dateKey: key, custom: {} });
+    f.custom = f.custom || {};
+  };
+  await load();
 
   const status = h('span', { class: 'ql-saved', role: 'status', 'aria-live': 'polite' });
   const body = h('div', { class: 'ql-body' });
   const tools = h('div', { class: 'ql-tools' });
+  const date = h('span', { class: 'muted small' });
 
   const save = () => {
     f.updatedAt = new Date().toISOString(); delete f.demo;
-    const snap = clone(f);
-    queue = queue.then(() => isEmpty(snap) ? db.del('factors', key) : db.put('factors', snap)).then(() => {
+    const snap = clone(f), k = key;
+    queue = queue.then(() => isEmpty(snap) ? db.del('factors', k) : db.put('factors', snap)).then(() => {
       status.textContent = '✓ Saved'; clearTimeout(timer); timer = setTimeout(() => { status.textContent = ''; }, 1500);
     }).catch(() => toast('Could not save that tap. Try again.'));
   };
@@ -117,15 +127,17 @@ export async function openQuickLog(onClose, day) {
 
   function draw() {
     clear(tools); clear(body);
+    const dayName = morning ? 'Yesterday' : !past ? 'Today' : day === yesterday ? 'Yesterday' : 'That day';
+    date.textContent = fromKey(key).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
     tools.append(
-      h('div', { class: 'seg ql-seg', role: 'tablist' }, (past ? [['night', 'Night before'], ['day', key === dateKey(new Date(Date.now() - 864e5)) ? 'Yesterday' : 'That day']] : [['night', 'Last night'], ['day', 'Today']]).map(([k, l]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(half === k), onclick: () => { half = k; undo = null; draw(); } }, l))),
-      h('button', { type: 'button', class: 'ql-same', onclick: () => undo ? undoCopy() : sameAsYesterday() }, undo ? '↶ Undo copy' : past ? '↺ Same as day before' : '↺ Same as yesterday'));
+      h('div', { class: 'seg ql-seg', role: 'tablist' }, [['night', past ? 'Night before' : 'Last night'], ['day', dayName]].map(([k, l]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(half === k), onclick: async () => { half = k; undo = null; await load(); draw(); } }, l))),
+      h('button', { type: 'button', class: 'ql-same', onclick: () => undo ? undoCopy() : sameAsYesterday() }, undo ? '↶ Undo copy' : key !== today ? '↺ Same as day before' : '↺ Same as yesterday'));
     body.append(...(half === 'night' ? nightRows() : dayRows()));
   }
 
   const close = async () => { ov.remove(); await queue; onClose && onClose(); };
   const ov = h('div', { class: 'overlay ql', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Quick Log' },
-    h('header', { class: 'ql-head' }, h('div', {}, h('h2', {}, 'Quick Log'), h('span', { class: 'muted small' }, fromKey(key).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }))), status),
+    h('header', { class: 'ql-head' }, h('div', {}, h('h2', {}, 'Quick Log'), date), status),
     tools, body,
     h('div', { class: 'ql-foot' }, h('button', { type: 'button', class: 'btn primary big block', onclick: close }, 'Done')));
   draw();

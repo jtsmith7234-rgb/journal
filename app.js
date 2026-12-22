@@ -3,13 +3,13 @@ import * as db from './db.js';
 import { h, clear, $, uid, dateKey, addDays, fromKey, toast, confirmBox, VERSION } from './util.js';
 import { syncFromDb, watchSystem } from './theme.js';
 import { entryForm } from './entry.js';
-import { openCheckin, openFactors, migrateFactors } from './anxiety.js';
+import { openCheckin, openFactors, migrateFactors, migrateFactor } from './anxiety.js';
 import { renderTimeline } from './timeline.js';
 import { renderSearch } from './search.js';
 import { renderInsights } from './insights.js';
 import { renderSettings } from './settings.js';
 import { backupBanner } from './backup.js';
-import { openQuickLog } from './quicklog.js';
+import { openQuickLog, hasDay } from './quicklog.js';
 import { initLock } from './lock.js';
 
 const ic = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -62,10 +62,13 @@ async function missedDayNote(slot) {
   const today = dateKey();
   if (db.setting('remindMissed', true) === false || db.setting('remindDismissed') === today) return clear(slot);
   const { entries, checkins, factors } = await db.loadAll();
-  const logged = new Set([...entries, ...checkins, ...factors].map(r => r.dateKey));
+  // sleep alone doesn't fill in a day: it's logged the morning of, the rest the next morning
+  const logged = new Set([...entries, ...checkins, ...factors.filter(x => hasDay(migrateFactor(x)) || x.mood)].map(r => r.dateKey));
   // never count days from before the journal was first used
-  const first = [...logged].sort()[0];
-  const missed = [1, 2, 3, 4, 5, 6, 7].map(n => [n, dateKey(addDays(new Date(), -n))]).filter(([, k]) => first && k > first && !logged.has(k));
+  const first = [...entries, ...checkins, ...factors].map(r => r.dateKey).sort()[0];
+  // before noon, yesterday isn't "missed" yet
+  const from = new Date().getHours() < 12 ? 2 : 1;
+  const missed = [1, 2, 3, 4, 5, 6, 7].filter(n => n >= from).map(n => [n, dateKey(addDays(new Date(), -n))]).filter(([, k]) => first && k >= first && !logged.has(k));
   clear(slot);
   if (!missed.length) return;
   const name = ([n, k]) => n === 1 ? 'Yesterday' : fromKey(k).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
