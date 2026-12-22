@@ -78,6 +78,13 @@ export async function buildDays(from, to, all) {
       d.alcohol = num(f.alcohol) ?? undefined; d.exercise = f.exercise == null ? undefined : (f.exercise !== 'none' ? 1 : 0);
       d.work = num(f.workStress) ?? undefined; d.home = num(f.homeStress) ?? undefined;
       const ml = mealsOf(f); if (ml) MEALS.forEach(m => { d['skip-' + m] = ml.includes(m) ? 1 : 0; });
+      if (f.mood != null) d.mood = f.mood;
+      const n = f.night;
+      if (n) {
+        if (num(n.quality) != null) d.sleepQ = num(n.quality);
+        if (WAKE[n.wakings] != null) d.wakings = WAKE[n.wakings];
+        if (n.type) { d.nightmare = n.type === 'nightmare' ? 1 : 0; d.badDream = (n.type === 'nightmare' || n.type === 'bad') ? 1 : 0; d.recall = n.type !== 'none' ? 1 : 0; }
+      }
       custom.forEach(c => { const v = (f.custom || {})[c.id]; if (v != null) d['c:' + c.id] = c.type === 'yesno' ? (v ? 1 : 0) : num(v) ?? undefined; });
     }
     d.anx = d.anxPeak != null ? d.anxPeak : (anxOn && (d.es || d.f) ? 0 : undefined);

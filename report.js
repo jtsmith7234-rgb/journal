@@ -38,6 +38,8 @@ export function factorLine(f) {
   if (v(f.homeStress)) p.push(`Home stress ${f.homeStress}/3`);
   const m = mealsOf(f); if (m) p.push(m.length ? `Skipped: ${m.join(', ')}` : 'Skipped no meals');
   db.setting('customFactors', []).forEach(c => { const x = (f.custom || {})[c.id]; if (v(x)) p.push(`${c.name}: ${x === true ? 'yes' : x === false ? 'no' : x}`); });
+  if (v(f.mood)) p.push(`Mood ${f.mood}/5`);
+  if (f.night) { const m = dreamMeta(f.night); if (m) p.push(m); }
   return p.join('  |  ');
 }
 
@@ -50,7 +52,7 @@ async function loadThumbs(doc, entries, cache) {
 }
 function renderDay(doc, k, es, cs, f, cache) {
   doc.ensure(90); doc.y += 8;
-  const moods = es.map(e => e.mood), peak = cs.length ? Math.max(...cs.map(c => c.level)) : null;
+  const moods = f && f.mood != null ? [f.mood] : es.map(e => e.mood), peak = cs.length ? Math.max(...cs.map(c => c.level)) : null;
   doc.rect(M, doc.y, PW - 2 * M, 22, '#eef3f2');
   doc.textAt(M + 8, doc.y + 15, dlong(k), { size: 11, font: 'b', color: '#111111' });
   const right = [moods.length ? `Mood ${round1(avg(moods))}/5` : '', peak !== null ? `Peak anxiety ${peak}/10` : ''].filter(Boolean).join('   ');
@@ -77,6 +79,10 @@ function renderDay(doc, k, es, cs, f, cache) {
 }
 async function renderLog(doc, days, cache) {
   for (const d of days) { await loadThumbs(doc, d.es, cache); renderDay(doc, d.k, d.es, d.cs, d.f, cache); }
+}
+/** One mood per day: the Quick Log tap if there is one, else the average of that day's entries. */
+function dayMoods(entries, factors) {
+  return groupByDay(entries, [], factors).map(d => d.f?.mood ?? (d.es.length ? avg(d.es.map(e => e.mood)) : null)).filter(m => m != null);
 }
 function groupByDay(entries, checkins, factors) {
   const m = new Map(), get = k => m.get(k) || m.set(k, { k, es: [], cs: [], f: null }).get(k);
@@ -148,14 +154,14 @@ export async function exportMonthlyReport(month) {
   const doc = new Pdf('Journal - Monthly insight report - ' + monthLabel(month), accent());
   const byDay = groupByDay(entries, checkins, factors), dayMap = new Map(byDay.map(d => [d.k, d]));
   const days = []; for (let d = 1; d <= dim; d++) { const k = `${month}-${String(d).padStart(2, '0')}`; if (k > todayK) break;
-    const x = dayMap.get(k) || { k, es: [], cs: [], f: null }; days.push({ ...x, mood: x.es.length ? avg(x.es.map(e => e.mood)) : null, anx: x.cs.length ? Math.max(...x.cs.map(c => c.level)) : null, tracked: !!(x.es.length || x.cs.length || x.f) }); }
+    const x = dayMap.get(k) || { k, es: [], cs: [], f: null }; days.push({ ...x, mood: x.f?.mood ?? (x.es.length ? avg(x.es.map(e => e.mood)) : null), anx: x.cs.length ? Math.max(...x.cs.map(c => c.level)) : null, tracked: !!(x.es.length || x.cs.length || x.f) }); }
   const model = buildModel({ entries, checkins, factors }, thr);
 
   doc.h1('Monthly Insight Report'); doc.para(monthLabel(month), { size: 15, font: 'b', color: '#222222', gap: 2 });
   doc.para(`Created ${new Date().toLocaleDateString('en-US')} on your device. Private: nothing was uploaded anywhere.`, { size: 8.5, color: '#666666' });
   if (!entries.length && !checkins.length && !factors.length) { doc.para('There is no data recorded for this month.', { size: 11 }); deliverFile(`journal-report-${month}.pdf`, await doc.build(), 'application/pdf'); return; }
 
-  const moods = entries.map(e => e.mood), lvls = checkins.map(c => c.level), written = new Set(entries.map(e => e.dateKey)).size;
+  const moods = days.map(d => d.mood).filter(m => m != null), lvls = checkins.map(c => c.level), written = new Set(entries.map(e => e.dateKey)).size;
   doc.tiles([{ v: entries.length, l: 'entries' }, { v: `${written}/${days.length}`, l: 'days written' }, { v: moods.length ? round1(avg(moods)) : '-', l: 'avg mood (of 5)' }, { v: checkins.length, l: 'anxiety check-ins' }, { v: lvls.length ? round1(avg(lvls)) : '-', l: 'avg anxiety (of 10)' }, { v: model.anxious.length, l: `days >= ${thr} anxiety` }]);
 
   /* --- Summary --- */
@@ -163,7 +169,8 @@ export async function exportMonthlyReport(month) {
   const S = [];
   S.push(`You wrote ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} on ${written} of ${days.length} days.`);
   if (moods.length) {
-    const pmAvg = prevEntries.length ? avg(prevEntries.map(e => e.mood)) : null, a = avg(moods);
+    const prevMoods = dayMoods(prevEntries, all.factors.filter(f => f.dateKey.slice(0, 7) === pm));
+    const pmAvg = prevMoods.length ? avg(prevMoods) : null, a = avg(moods);
     S.push(`Average mood was ${round1(a)} of 5 (${mname(a)})` + (pmAvg !== null ? `, ${Math.abs(a - pmAvg) < .15 ? 'about the same as' : a > pmAvg ? 'up from' : 'down from'} ${round1(pmAvg)} last month.` : '.'));
     const dm = days.filter(d => d.mood !== null).sort((x, y) => y.mood - x.mood);
     if (dm.length > 1) S.push(`Best day: ${dlabel(dm[0].k)} (mood ${round1(dm[0].mood)}). Toughest day: ${dlabel(dm[dm.length - 1].k)} (mood ${round1(dm[dm.length - 1].mood)}).`);
@@ -179,13 +186,12 @@ export async function exportMonthlyReport(month) {
     if (sc.size) S.push('Most common body sensations: ' + [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => `${x[0]} (${x[1]}x)`).join(', ') + '.');
     const cp = coping(checkins).filter(r => r.drop > 0); if (cp.length) S.push(`What helped most: ${cp[0].action} (average drop of ${round1(cp[0].drop)} points over ${cp[0].n} use${cp[0].n > 1 ? 's' : ''}).`);
   } else if (db.anxietyOn()) S.push('No anxiety check-ins were logged this month.');
-  const dEs = entries.filter(e => e.dream);
-  if (dEs.length) {
-    const dq = dEs.map(e => e.dream.quality).filter(x => x != null), nm = dEs.filter(e => e.dream.type === 'nightmare').length, wk = dEs.filter(e => e.dream.text).length;
-    S.push(`Dreams and sleep were noted in ${dEs.length} ${dEs.length === 1 ? 'entry' : 'entries'}${wk ? ` (${wk} with a dream written down)` : ''}${dq.length ? `; average sleep quality ${round1(avg(dq))}/5` : ''}${nm ? `; ${nm} nightmare${nm > 1 ? 's' : ''}` : ''}.`);
-    const byDay = new Map(); dEs.forEach(e => { if (e.dream.quality != null) byDay.set(e.dateKey, e.dream.quality); });
-    const mood = k => { const m = entries.filter(e => e.dateKey === k).map(e => e.mood); return m.length ? avg(m) : null; };
-    const lo = [...byDay].filter(([, q]) => q <= 2).map(([k]) => mood(k)).filter(x => x != null), hi = [...byDay].filter(([, q]) => q >= 4).map(([k]) => mood(k)).filter(x => x != null);
+  // one night per day: Quick Log taps override the entry's dream section
+  const nights = days.map(d => { const n = Object.assign({}, ...d.es.map(e => e.dream).filter(Boolean), d.f?.night || {}); return Object.keys(n).length ? { ...n, mood: d.mood } : null; }).filter(Boolean);
+  if (nights.length) {
+    const dq = nights.map(n => n.quality).filter(x => x != null), nm = nights.filter(n => n.type === 'nightmare').length, wk = nights.filter(n => n.text).length;
+    S.push(`Dreams and sleep were noted on ${nights.length} ${nights.length === 1 ? 'day' : 'days'}${wk ? ` (${wk} with a dream written down)` : ''}${dq.length ? `; average sleep quality ${round1(avg(dq))}/5` : ''}${nm ? `; ${nm} nightmare${nm > 1 ? 's' : ''}` : ''}.`);
+    const by = test => nights.filter(n => n.quality != null && test(n.quality) && n.mood != null).map(n => n.mood), lo = by(q => q <= 2), hi = by(q => q >= 4);
     if (lo.length >= 2 && hi.length >= 2) S.push(`Mood averaged ${round1(avg(lo))}/5 on days with poor sleep (1-2) vs ${round1(avg(hi))}/5 on days with good sleep (4-5).`);
   }
   const fAvg = (key) => { const v = factors.map(f => f[key]).filter(x => x != null); return v.length ? round1(avg(v)) : null; };
@@ -196,8 +202,8 @@ export async function exportMonthlyReport(month) {
   /* --- Charts --- */
   doc.h2('Mood and anxiety through the month');
   dailyChart(doc, days);
-  const dist = [5, 4, 3, 2, 1].map(v => ({ label: MOODS[v - 1].label, n: moods.filter(m => m === v).length, color: MOODS[v - 1].color }));
-  if (moods.length) { doc.h3('Mood distribution (entries)'); hbars(doc, dist.map(r => ({ label: r.label, frac: r.n / Math.max(...dist.map(x => x.n), 1), text: `${r.n} (${pct(r.n / moods.length)})`, color: r.color }))); }
+  const dist = [5, 4, 3, 2, 1].map(v => ({ label: MOODS[v - 1].label, n: moods.filter(m => Math.round(m) === v).length, color: MOODS[v - 1].color }));
+  if (moods.length) { doc.h3('Mood distribution (days)'); hbars(doc, dist.map(r => ({ label: r.label, frac: r.n / Math.max(...dist.map(x => x.n), 1), text: `${r.n} (${pct(r.n / moods.length)})`, color: r.color }))); }
   if (checkins.length) { const names = ['12-3am', '3-6am', '6-9am', '9am-12', '12-3pm', '3-6pm', '6-9pm', '9pm-12'], b = Array(8).fill(0); checkins.forEach(c => b[Math.floor(new Date(c.timestamp).getHours() / 3)]++);
     doc.h3('When anxiety check-ins happen'); hbars(doc, names.map((l, i) => ({ label: l, frac: b[i] / Math.max(...b, 1), text: String(b[i]), color: '#e08a6a' }))); }
 
@@ -260,7 +266,7 @@ export async function exportConnectionsReport(kind) {
   doc.h1('Connections Report'); doc.para(title + (res.list.length ? ` (${dlong(res.list[0].key)} to ${dlong(res.list[res.list.length - 1].key)})` : ''), { size: 13, font: 'b', color: '#222222', gap: 2 });
   doc.para(`Created ${new Date().toLocaleDateString('en-US')} on your device. Private: nothing was uploaded anywhere.`, { size: 8.5, color: '#666666' });
   if (!res.list.length) { doc.para('There is no data recorded for this period.', { size: 11 }); deliverFile(`journal-connections-${kind}.pdf`, await doc.build(), 'application/pdf'); return; }
-  const M = res.M, moods = M.entries.map(e => e.mood), lv = M.checkins.map(c => c.level);
+  const M = res.M, moods = res.list.map(d => d.mood).filter(m => m != null), lv = M.checkins.map(c => c.level);
   doc.tiles([{ v: res.list.length, l: 'days with data' }, { v: M.entries.length, l: 'entries' }, { v: moods.length ? round1(avg(moods)) : '-', l: 'avg mood (of 5)' }, { v: res.sleep.hrs.length ? round1(avg(res.sleep.hrs)) : '-', l: 'avg sleep (hrs)' }, { v: res.sleep.q.length ? round1(avg(res.sleep.q)) : '-', l: 'avg sleep quality' }, { v: lv.length ? round1(avg(lv)) : '-', l: 'avg anxiety level' }]);
   renderConnections(doc, res);
   if (db.anxietyOn()) {

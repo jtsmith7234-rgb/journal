@@ -19,8 +19,10 @@ export async function renderInsights(root) {
   if (sub === 'anxiety') return renderAnxiety(body);
   if (sub === 'notes') return renderNotes(body);
   const entries = await db.all('entries');
-  if (!entries.length) { body.append(h('div', { class: 'card center empty' }, h('p', {}, 'Insights appear once you have entries. Try “Load demo data” in Settings.'))); return; }
-  body.append(stats(entries), trend(entries, body, root), calendar(entries, root), moodByTag(entries));
+  const quick = (await db.all('factors')).filter(x => x.mood != null), tapped = new Set(quick.map(x => x.dateKey));
+  const moods = entries.filter(e => !tapped.has(e.dateKey)).concat(quick.map(x => ({ dateKey: x.dateKey, createdAt: fromKey(x.dateKey).setHours(12), mood: x.mood })));
+  if (!moods.length) { body.append(h('div', { class: 'card center empty' }, h('p', {}, 'Insights appear once you have entries. Try “Load demo data” in Settings.'))); return; }
+  body.append(stats(entries), trend(moods, body, root), calendar(moods, root), moodByTag(entries));
 }
 
 function stats(entries) {
@@ -59,7 +61,7 @@ function calendar(entries, root) {
   for (let i = 0; i < lead; i++) grid.append(h('span'));
   for (let d = 1; d <= dim; d++) {
     const k = dateKey(new Date(y, m, d)), v = byDay.get(k), a = v && avg(v);
-    grid.append(h('button', { class: 'cal-d', role: 'gridcell', disabled: v ? null : true, 'aria-label': v ? `${k}, average mood ${round1(a)} of 5, ${v.length} entries` : k,
+    grid.append(h('button', { class: 'cal-d', role: 'gridcell', disabled: v ? null : true, 'aria-label': v ? `${k}, average mood ${round1(a)} of 5, ${v.length} logged` : k,
       style: v ? { background: `color-mix(in srgb, ${moodColor(a)} 45%, var(--card))`, borderColor: moodColor(a) } : {}, onclick: () => openDay(k) }, d));
   }
   const nav = delta => () => { calMonth = new Date(y, m + delta, 1); renderInsights(root); };

@@ -9,6 +9,7 @@ import { renderSearch } from './search.js';
 import { renderInsights } from './insights.js';
 import { renderSettings } from './settings.js';
 import { backupBanner } from './backup.js';
+import { openQuickLog } from './quicklog.js';
 import { initLock } from './lock.js';
 
 const ic = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -61,6 +62,7 @@ async function renderNew() {
   const anx = db.anxietyOn();
   view.append(h('div', { class: 'row between center-y' }, h('h1', { class: 'view-title' }, 'New entry'),
     anx ? h('button', { class: 'btn anx-btn', onclick: () => openCheckin() }, '💗 Anxiety check-in') : null));
+  view.append(h('button', { class: 'btn primary block ql-open', onclick: () => openQuickLog(route) }, '⚡ Quick Log'));
   const banner = await backupBanner(); if (banner) view.append(banner);
   view.append(await entryForm({ isDraft: true, autofocus: true, onSaved: () => {}, slot: anx ? await factorsCard() : null }));
 }
@@ -72,11 +74,12 @@ async function route() {
 }
 const go = k => { if (location.hash === '#/' + k) route(); else location.hash = '#/' + k; };
 
-/** Manifest shortcuts open ./?action=new|anxiety|search */
+/** Manifest shortcuts open ./?action=quicklog|new|anxiety|search */
 function handleShortcut() {
   const a = new URLSearchParams(location.search).get('action'); if (!a) return;
   history.replaceState(null, '', location.pathname + location.hash);
-  if (a === 'search') go('search');
+  if (a === 'quicklog') { go('new'); setTimeout(() => openQuickLog(route), 150); }
+  else if (a === 'search') go('search');
   else if (a === 'anxiety') { go('new'); if (db.anxietyOn()) setTimeout(() => openCheckin(), 150); }
   else go('new');
 }
