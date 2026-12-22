@@ -12,14 +12,16 @@ const hasDay = f => DAY_KEYS.some(k => has(f[k])) || Object.keys(f.custom || {})
 const hasNight = f => has(f.sleepHrs) || has(f.night?.quality) || has(f.night?.wakings);
 const isEmpty = f => !hasDay(f) && !hasNight(f) && !f.night?.type && !has(f.mood) && !f.alcoholNote;
 
-export async function openQuickLog(onClose) {
+// day defaults to today; the missed-day reminder passes yesterday.
+export async function openQuickLog(onClose, day) {
   if (document.querySelector('.ql')) return;
   document.activeElement?.blur?.();
-  const key = dateKey();
+  const key = day || dateKey();
+  const past = key !== dateKey();
   const stored = await db.get('factors', key);
   const f = migrateFactor(stored || { dateKey: key, custom: {} });
   f.custom = f.custom || {};
-  let half = new Date().getHours() < 12 ? 'night' : 'day', undo = null, queue = Promise.resolve(), timer = null;
+  let half = !past && new Date().getHours() < 12 ? 'night' : 'day', undo = null, queue = Promise.resolve(), timer = null;
 
   const status = h('span', { class: 'ql-saved', role: 'status', 'aria-live': 'polite' });
   const body = h('div', { class: 'ql-body' });
@@ -116,8 +118,8 @@ export async function openQuickLog(onClose) {
   function draw() {
     clear(tools); clear(body);
     tools.append(
-      h('div', { class: 'seg ql-seg', role: 'tablist' }, [['night', 'Last night'], ['day', 'Today']].map(([k, l]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(half === k), onclick: () => { half = k; undo = null; draw(); } }, l))),
-      h('button', { type: 'button', class: 'ql-same', onclick: () => undo ? undoCopy() : sameAsYesterday() }, undo ? '↶ Undo copy' : '↺ Same as yesterday'));
+      h('div', { class: 'seg ql-seg', role: 'tablist' }, (past ? [['night', 'Night before'], ['day', key === dateKey(new Date(Date.now() - 864e5)) ? 'Yesterday' : 'That day']] : [['night', 'Last night'], ['day', 'Today']]).map(([k, l]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(half === k), onclick: () => { half = k; undo = null; draw(); } }, l))),
+      h('button', { type: 'button', class: 'ql-same', onclick: () => undo ? undoCopy() : sameAsYesterday() }, undo ? '↶ Undo copy' : past ? '↺ Same as day before' : '↺ Same as yesterday'));
     body.append(...(half === 'night' ? nightRows() : dayRows()));
   }
 

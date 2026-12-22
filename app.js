@@ -1,6 +1,6 @@
 // app.js — boot, tab routing, shortcuts, lock, service-worker update flow.
 import * as db from './db.js';
-import { h, clear, $, uid, dateKey, toast, confirmBox, VERSION } from './util.js';
+import { h, clear, $, uid, dateKey, addDays, fromKey, toast, confirmBox, VERSION } from './util.js';
 import { syncFromDb, watchSystem } from './theme.js';
 import { entryForm } from './entry.js';
 import { openCheckin, openFactors, migrateFactors } from './anxiety.js';
@@ -57,11 +57,30 @@ async function factorsCard() {
   return card;
 }
 
+/** Gentle, dismissible note listing days in the past week with nothing logged at all. */
+async function missedDayNote(slot) {
+  const today = dateKey();
+  if (db.setting('remindMissed', true) === false || db.setting('remindDismissed') === today) return clear(slot);
+  const { entries, checkins, factors } = await db.loadAll();
+  const logged = new Set([...entries, ...checkins, ...factors].map(r => r.dateKey));
+  // never count days from before the journal was first used
+  const first = [...logged].sort()[0];
+  const missed = [1, 2, 3, 4, 5, 6, 7].map(n => [n, dateKey(addDays(new Date(), -n))]).filter(([, k]) => first && k > first && !logged.has(k));
+  clear(slot);
+  if (!missed.length) return;
+  const name = ([n, k]) => n === 1 ? 'Yesterday' : fromKey(k).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  slot.append(h('div', { class: 'banner missed', role: 'status' },
+    h('span', {}, missed.length === 1 ? 'You missed a day. Tap it to fill it in.' : `You missed ${missed.length} days this week. Tap one to fill it in.`),
+    missed.map(m => h('button', { type: 'button', class: 'btn primary', onclick: () => openQuickLog(route, m[1]) }, name(m))),
+    h('button', { type: 'button', class: 'btn', onclick: async () => { await db.setSetting('remindDismissed', today); clear(slot); } }, 'Not today')));
+}
+
 async function renderNew() {
   clear(view);
   const anx = db.anxietyOn();
   view.append(h('div', { class: 'row between center-y' }, h('h1', { class: 'view-title' }, 'New entry'),
     anx ? h('button', { class: 'btn anx-btn', onclick: () => openCheckin() }, '💗 Anxiety check-in') : null));
+  const missed = h('div', { id: 'missed' }); await missedDayNote(missed); view.append(missed);
   view.append(h('button', { class: 'btn primary block ql-open', onclick: () => openQuickLog(route) }, '⚡ Quick Log'));
   const banner = await backupBanner(); if (banner) view.append(banner);
   view.append(await entryForm({ isDraft: true, autofocus: true, onSaved: () => {}, slot: anx ? await factorsCard() : null }));
@@ -120,6 +139,8 @@ async function boot() {
   await initLock(resetAll);
   addEventListener('hashchange', route);
   await route(); handleShortcut(); initSW();
+  // the home-screen app resumes without reloading, so re-check when it comes back
+  document.addEventListener('visibilitychange', () => { const slot = $('#missed'); if (document.visibilityState === 'visible' && slot) missedDayNote(slot); });
   document.documentElement.classList.add('ready');
 }
 boot().catch(e => { document.body.append(h('pre', { class: 'card' }, 'Startup error: ' + e.message)); });

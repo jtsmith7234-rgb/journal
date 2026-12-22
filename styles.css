@@ -107,6 +107,7 @@ mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: in
 .toast.out { opacity: 0; transition: opacity .4s; } @keyframes fade { from { opacity: 0; } }
 .banner, .update-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--accent-soft); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: var(--gap); }
 .banner span { flex: 1; min-width: 160px; }
+.banner.missed > span { flex-basis: 100%; }
 .update-bar { position: fixed; left: 12px; right: 12px; bottom: calc(80px + var(--sab)); z-index: 110; background: var(--card); justify-content: space-between; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 .sticky-bar { position: sticky; bottom: calc(-1 * var(--pad)); background: linear-gradient(transparent, var(--bg) 20%); padding-top: 14px; }
 

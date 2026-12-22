@@ -13,7 +13,7 @@ function dataUrlToBlob(u) { const [head, b64] = u.split(','); const mime = head.
 export async function collectData() {
   const photos = [];
   for (const p of await db.all('photos')) photos.push({ id: p.id, blob: await blobToDataUrl(p.blob), thumb: p.thumb ? await blobToDataUrl(p.thumb) : null });
-  const settings = (await db.all('settings')).filter(s => !['lastExport', 'firstRun', 'seeded', 'bannerSnooze'].includes(s.key));
+  const settings = (await db.all('settings')).filter(s => !['lastExport', 'firstRun', 'seeded', 'bannerSnooze', 'remindDismissed'].includes(s.key));
   return { app: 'journal', format: 1, exportedAt: new Date().toISOString(),
     entries: await db.all('entries'), photos, checkins: await db.all('checkins'), factors: await db.all('factors'),
     templates: await db.all('templates'), savedSearches: await db.all('savedSearches'), anxietyNotes: await db.all('anxietyNotes'), settings,
